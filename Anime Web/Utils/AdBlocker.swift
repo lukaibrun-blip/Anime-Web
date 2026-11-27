@@ -51,16 +51,26 @@ final class AdBlocker {
         """
     }()
 
-    /// Impede window.open e links target=_blank antes de qualquer script da página.
+    /// Bloqueia apenas anúncios claramente reconhecidos. Não intercepta
+    /// window.open genérico: sites de vídeo usam esse mecanismo para abrir
+    /// o player dos episódios em uma nova janela.
     private let popUpScriptSource = """
     (function () {
-      window.open = function () { return null; };
       document.addEventListener('click', function (event) {
         var target = event.target;
-        if (target && target.closest) {
-          var link = target.closest('a[target="_blank"], a[target="blank"]');
-          if (link) { event.preventDefault(); }
-        }
+        if (!target || !target.closest) { return; }
+        var link = target.closest('a[target="_blank"], a[target="blank"]');
+        if (!link) { return; }
+        try {
+          var url = new URL(link.href, window.location.href);
+          var host = url.hostname.toLowerCase();
+          var path = url.pathname.toLowerCase();
+          var adHost = host.indexOf('ads.') === 0 || host.indexOf('advert') !== -1 ||
+                       host.indexOf('popunder') !== -1 || host.indexOf('popads') !== -1;
+          var adPath = path.indexOf('/ads/') !== -1 || path.indexOf('/advert/') !== -1 ||
+                       path.indexOf('/popunder/') !== -1;
+          if (adHost || adPath) { event.preventDefault(); }
+        } catch (error) {}
       }, true);
     })();
     """

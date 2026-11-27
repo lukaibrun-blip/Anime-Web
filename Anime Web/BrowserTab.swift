@@ -188,7 +188,6 @@ struct WebView: UIViewRepresentable {
         private let tab: BrowserTab
         private let browserState: BrowserState
         var version: Int
-        private var popUpWebView: WKWebView?
         private weak var observedWebView: WKWebView?
         private var progressObservation: NSKeyValueObservation?
         private var loadingObservation: NSKeyValueObservation?
@@ -208,7 +207,6 @@ struct WebView: UIViewRepresentable {
             )
             observedWebView = nil
             tab.isPlaying = false
-            popUpWebView = nil
             progressObservation = nil
             loadingObservation = nil
             urlObservation = nil
@@ -288,11 +286,13 @@ struct WebView: UIViewRepresentable {
             for navigationAction: WKNavigationAction,
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
-            browserState.recordBlock()
-            let hidden = WKWebView(frame: .zero, configuration: configuration)
-            hidden.isHidden = true
-            popUpWebView = hidden
-            return hidden
+            guard let url = navigationAction.request.url,
+                  browserState.isAllowedHost(url) else {
+                browserState.recordBlock()
+                return nil
+            }
+            browserState.newTab(with: url)
+            return nil
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

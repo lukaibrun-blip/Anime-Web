@@ -107,10 +107,14 @@ final class BrowserState: ObservableObject {
         activeTabID = tab.id
     }
 
-    func newTab() {
+    func newTab(with url: URL? = nil) {
         let outgoing = activeTab
         PictureInPictureController.request(in: outgoing.webView)
         let tab = BrowserTab(homeURL: homeURL)
+        if let url {
+            tab.retryURL = url
+            tab.currentURL = url
+        }
         tabs.append(tab)
         activeTabID = tab.id
         showingTabs = false
