@@ -1,0 +1,65 @@
+name: Build IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+
+      - name: Build unsigned for generic iOS device
+        env:
+          CODE_SIGNING_ALLOWED: NO
+          CODE_SIGNING_REQUIRED: NO
+          CODE_SIGN_IDENTITY: ""
+        run: |
+          xcodebuild \
+            -project "Anime Web.xcodeproj" \
+            -scheme "Anime Web" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY= \
+            build
+
+      - name: Package ad hoc IPA
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Anime Web.app"
+          STAGE="$RUNNER_TEMP/ipa-stage"
+          OUTPUT="$GITHUB_WORKSPACE/AnimeWeb-adhoc.ipa"
+          if [ ! -d "$APP" ]; then
+            echo "App bundle not found at $APP" >&2
+            exit 1
+          fi
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/Payload"
+          ditto "$APP" "$STAGE/Payload/Anime Web.app"
+          /usr/libexec/PlistBuddy -c "Add :itemName string Anime Web" \
+            -c "Add :bundleIdentifier string com.organizationName.Anime-Web" \
+            -c "Add :bundleVersion string 1.0" \
+            "$STAGE/iTunesMetadata.plist"
+          cd "$STAGE"
+          zip -qry -X "$OUTPUT" Payload iTunesMetadata.plist
+          cd "$GITHUB_WORKSPACE"
+          rm -rf "$STAGE"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnimeWeb-adhoc
+          path: AnimeWeb-adhoc.ipa
+          if-no-files-found: error
+          retention-days: 30

@@ -4,21 +4,714 @@
 //
 
 import SwiftUI
+import WebKit
+
+enum UserAgentMode: String {
+    case ios
+    case desktop
+
+    var title: String {
+        switch self {
+        case .ios: return "Padrão (iOS)"
+        case .desktop: return "Desktop"
+        }
+    }
+
+    var value: String? {
+        switch self {
+        case .ios: return nil
+        case .desktop:
+            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+        }
+    }
+}
+
+final class BrowserState: ObservableObject {
+    static let defaultHomeURL = URL(string: "https://animesonlinecc.to")!
+    private static let customHomeKey = "AnimeWebCustomHomeURL"
+
+    @Published var customHomeURL: URL? = {
+        guard let string = UserDefaults.standard.string(forKey: BrowserState.customHomeKey),
+              let url = URL(string: string),
+              let scheme = url.scheme, scheme == "https" || scheme == "http" else { return nil }
+        return url
+    }()
+
+    @Published var tabs: [BrowserTab] = [BrowserTab()]
+    @Published var activeTabID = UUID()
+    @Published var shareItems: [URL]?
+    @Published var showCopiedToast = false
+    @Published var showingSettings = false
+    @Published var showingTabs = false
+    @Published var showingHistory = false
+    @Published var history: [HistoryEntry] = []
+    @Published var blockedCount = 0
+    @Published var isJavaScriptEnabled = true
+    @Published var isAdBlockingEnabled = true
+    @Published var userAgentMode: UserAgentMode = .ios
+    @Published var externalLink: URL?
+
+    static let allowedHosts = [
+        "animesonlinecc.to", "youtube.com", "youtu.be", "dailymotion.com", "vimeo.com"
+    ]
+
+    var homeURL: URL {
+        customHomeURL ?? Self.defaultHomeURL
+    }
+
+    var activeTab: BrowserTab {
+        tabs.first { $0.id == activeTabID } ?? tabs[0]
+    }
+
+    func setHomeURL(_ url: URL) {
+        customHomeURL = url
+        UserDefaults.standard.set(url.absoluteString, forKey: Self.customHomeKey)
+    }
+
+    func isAllowedHost(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        return Self.allowedHosts.contains { host == $0 || host.hasSuffix(".\($0)") }
+    }
+
+    func recordBlock() {
+        blockedCount += 1
+    }
+
+    func recordHistory(url: URL, title: String) {
+        let entry = HistoryEntry(url: url, title: title, date: Date())
+        guard history.last?.url != url || history.last?.title != title else { return }
+        history.append(entry)
+    }
+
+    func openHistoryEntry(_ entry: HistoryEntry) {
+        let tab = activeTab
+        tab.retryURL = entry.url
+        tab.webView?.load(URLRequest(url: entry.url))
+        showingHistory = false
+    }
+
+    private var toastTask: Task<Void, Never>?
+
+    func rebuildWebView() {
+        for tab in tabs {
+            tab.webViewVersion += 1
+        }
+    }
+
+    func showTab(_ tab: BrowserTab) {
+        if activeTabID != tab.id {
+            let outgoing = activeTab
+            PictureInPictureController.request(in: outgoing.webView)
+            outgoing.isPlaying = false
+        }
+        activeTabID = tab.id
+    }
+
+    func newTab() {
+        let outgoing = activeTab
+        PictureInPictureController.request(in: outgoing.webView)
+        let tab = BrowserTab(homeURL: homeURL)
+        tabs.append(tab)
+        activeTabID = tab.id
+        showingTabs = false
+    }
+
+    func closeTab(_ tab: BrowserTab) {
+        guard tabs.count > 1 else { return }
+        guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        tabs.remove(at: index)
+        if activeTabID == tab.id {
+            activeTabID = tabs[min(index, tabs.count - 1)].id
+        }
+    }
+
+    func closeOtherTabs() {
+        tabs = tabs.filter { $0.id == activeTabID }
+    }
+
+    func moveTab(from source: IndexSet, to destination: Int) {
+        tabs.move(fromOffsets: source, toOffset: destination)
+    }
+
+    func clearSiteData() {
+        let dataStore = WKWebsiteDataStore.default()
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        dataStore.fetchDataRecords(ofTypes: types) { records in
+            let siteRecords = records.filter { record in
+                let domain = record.displayName.lowercased()
+                return domain == "animesonlinecc.to" || domain.hasSuffix(".animesonlinecc.to")
+            }
+            dataStore.removeData(
+                ofTypes: types,
+                for: siteRecords
+            ) { }
+        }
+    }
+
+    func copyCurrentLink() {
+        UIPasteboard.general.string = activeTab.currentURL.absoluteString
+        showCopiedToast = true
+        toastTask?.cancel()
+        toastTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            showCopiedToast = false
+        }
+    }
+
+    func goBack() {
+        activeTab.webView?.goBack()
+    }
+
+    func goForward() {
+        activeTab.webView?.goForward()
+    }
+
+    func reload() {
+        activeTab.webView?.reload()
+    }
+
+    func goHome() {
+        activeTab.retryURL = homeURL
+        activeTab.webView?.load(URLRequest(url: homeURL))
+    }
+
+    func retry() {
+        let tab = activeTab
+        tab.loadError = nil
+        tab.isLoading = true
+        tab.estimatedProgress = 0
+        tab.webView?.load(URLRequest(url: tab.retryURL))
+    }
+
+    func scrollToTop() {
+        let scrollView = activeTab.webView?.scrollView
+        scrollView?.setContentOffset(CGPoint(x: scrollView?.contentOffset.x ?? 0, y: 0), animated: true)
+    }
+}
 
 struct ContentView: View {
+    @StateObject private var state = BrowserState()
+    @StateObject private var connectivity = ConnectivityMonitor()
+    @ScaledMetric(relativeTo: .body) private var buttonSize: CGFloat = 36
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var isRegularWidth: Bool { horizontalSizeClass == .regular }
+
     var body: some View {
-        VStack {
-            Image(systemName: "checkmark.seal.fill")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-                .font(.title)
-                .padding()
-            Text("Hello, world!")
-                .font(.title)
-                .padding()
+        VStack(spacing: 0) {
+            toolbar
+            progressBar
+
+            ZStack {
+                WebView(tab: state.activeTab, browserState: state)
+                    .id(state.activeTab.id)
+
+                if let error = state.activeTab.loadError {
+                    VStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 36))
+                            .foregroundStyle(.secondary)
+                        Text("Não foi possível carregar o site.")
+                            .font(.headline)
+                        Text(error)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button("Tentar novamente") {
+                            state.retry()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .padding(.top, 4)
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(uiColor: .systemBackground))
+                    .contentShape(Rectangle())
+                } else if state.activeTab.isLoading && !state.activeTab.hasLoadedOnce {
+                    VStack(spacing: 16) {
+                        ProgressView()
+                            .controlSize(.large)
+                        Text("Carregando o site…")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(uiColor: .systemBackground))
+                    .allowsHitTesting(false)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .leading) {
+                if state.activeTab.canGoBack {
+                    Rectangle()
+                        .fill(Color.accentColor.opacity(0.12))
+                        .frame(width: 3)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if state.activeTab.canGoForward {
+                    Rectangle()
+                        .fill(Color.accentColor.opacity(0.12))
+                        .frame(width: 3)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay {
+                NavigationEdgeGestures(
+                    canGoBack: state.activeTab.canGoBack,
+                    canGoForward: state.activeTab.canGoForward,
+                    goBack: { state.goBack() },
+                    goForward: { state.goForward() }
+                )
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if state.activeTab.isScrolled {
+                    Button {
+                        state.scrollToTop()
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(Color(uiColor: .label))
+                            .frame(width: 40, height: 40)
+                            .background(.regularMaterial, in: Circle())
+                            .shadow(radius: 3, y: 1)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 20)
+                    .padding(.bottom, 28)
+                    .accessibilityLabel("Voltar ao topo")
+                    .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if state.showCopiedToast {
+                    Text("Link copiado")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 32)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: state.showCopiedToast)
         }
-        .padding()
+        .background(Color(uiColor: .systemBackground))
+        .sheet(item: $state.externalLink) { url in
+            ExternalLinkSheet(url: url) {
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+                state.externalLink = nil
+            } onCancel: {
+                state.externalLink = nil
+            }
+            .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $state.showingTabs) {
+            TabsSheet(state: state)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $state.showingHistory) {
+            HistorySheet(state: state)
+                .presentationDetents([.medium, .large])
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                PictureInPictureController.request(in: state.activeTab.webView)
+            }
+            updateIdleTimer()
+        }
+        .onChange(of: state.activeTabID) { _, _ in
+            updateIdleTimer()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .playbackStateChanged)) { _ in
+            updateIdleTimer()
+        }
+        .onAppear {
+            connectivity.onReconnected = { [weak state] in
+                state?.reload()
+            }
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
     }
+
+    private func updateIdleTimer() {
+        UIApplication.shared.isIdleTimerDisabled = state.activeTab.isPlaying
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 6) {
+            circleButton(
+                systemImage: "chevron.left",
+                label: "Voltar",
+                isEnabled: state.activeTab.canGoBack
+            ) {
+                state.goBack()
+            }
+
+            circleButton(systemImage: "arrow.clockwise", label: "Recarregar") {
+                state.reload()
+            }
+
+            Text("Anime Web")
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+
+            circleButton(systemImage: "house", label: "Início") {
+                state.goHome()
+            }
+
+            Menu {
+                Label(
+                    connectivity.isOnline ? "Online" : "Sem conexão",
+                    systemImage: connectivity.isOnline ? "wifi" : "wifi.slash"
+                )
+                .foregroundStyle(connectivity.isOnline ? .primary : .secondary)
+
+                Toggle("Recarregar ao reconectar", isOn: $connectivity.reloadOnReconnect)
+
+                Text("Anúncios bloqueados (estimativa): \(state.blockedCount) nesta sessão")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("Bloqueio em melhor esforço; players de terceiros podem exibir anúncios.")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+
+                Button {
+                    UIApplication.shared.open(state.activeTab.currentURL, options: [:], completionHandler: nil)
+                } label: {
+                    Label("Abrir no Safari", systemImage: "safari")
+                }
+
+                Button {
+                    state.shareItems = [state.activeTab.currentURL]
+                } label: {
+                    Label("Compartilhar", systemImage: "square.and.arrow.up")
+                }
+
+                Button {
+                    state.copyCurrentLink()
+                } label: {
+                    Label("Copiar link", systemImage: "doc.on.doc")
+                }
+
+                Button {
+                    state.showingSettings = true
+                } label: {
+                    Label("Ajustes", systemImage: "slider.horizontal.3")
+                }
+
+                Menu {
+                    ForEach([UserAgentMode.ios, .desktop], id: \.self) { mode in
+                        Button {
+                            state.userAgentMode = mode
+                            state.rebuildWebView()
+                        } label: {
+                            Label(mode.title, systemImage: state.userAgentMode == mode ? "checkmark" : "")
+                        }
+                    }
+                } label: {
+                    Label("Agente de usuário", systemImage: "desktopcomputer")
+                }
+
+                Button {
+                    state.showingTabs = true
+                } label: {
+                    Label("Abas (\(state.tabs.count))", systemImage: "square.on.square")
+                }
+
+                Button {
+                    state.showingHistory = true
+                } label: {
+                    Label("Histórico", systemImage: "clock.arrow.circlepath")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 21, weight: .regular))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: buttonSize, height: buttonSize)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Mais")
+            .sheet(isPresented: Binding(
+                get: { state.shareItems != nil },
+                set: { if !$0 { state.shareItems = nil } }
+            )) {
+                ShareSheet(items: state.shareItems ?? [])
+            }
+            .sheet(isPresented: $state.showingSettings) {
+                SettingsView(state: state)
+            }
+        }
+        .padding(.horizontal, isRegularWidth ? 24 : 8)
+        .padding(.vertical, isRegularWidth ? 12 : 8)
+        .background(.regularMaterial, in: Capsule())
+        .padding(.horizontal, isRegularWidth ? 24 : 16)
+        .padding(.vertical, 8)
+    }
+
+    private func circleButton(
+        systemImage: String,
+        label: String,
+        isEnabled: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(Color(uiColor: .label))
+                .frame(width: buttonSize, height: buttonSize)
+                .background(Color(uiColor: .secondarySystemFill))
+                .clipShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.4)
+        .accessibilityLabel(label)
+    }
+
+    private var progressBar: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Color(uiColor: .secondarySystemFill)
+                Color.accentColor
+                    .frame(width: geometry.size.width * state.activeTab.estimatedProgress)
+            }
+        }
+        .frame(height: 2)
+        .padding(.horizontal, isRegularWidth ? 24 : 16)
+        .opacity(state.activeTab.isLoading ? 1 : 0)
+    }
+}
+
+private struct NavigationEdgeGestures: View {
+    let canGoBack: Bool
+    let canGoForward: Bool
+    let goBack: () -> Void
+    let goForward: () -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            let edgeWidth = min(24, geometry.size.width * 0.08)
+            HStack(spacing: 0) {
+                if canGoBack {
+                    Color.clear
+                        .frame(width: edgeWidth)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 24)
+                                .onEnded { value in
+                                    if value.translation.width > 60,
+                                       abs(value.translation.width) > abs(value.translation.height) {
+                                        goBack()
+                                    }
+                                }
+                        )
+                }
+
+                Color.clear.frame(maxWidth: .infinity)
+
+                if canGoForward {
+                    Color.clear
+                        .frame(width: edgeWidth)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 24)
+                                .onEnded { value in
+                                    if value.translation.width < -60,
+                                       abs(value.translation.width) > abs(value.translation.height) {
+                                        goForward()
+                                    }
+                                }
+                        )
+                }
+            }
+        }
+        .allowsHitTesting(canGoBack || canGoForward)
+    }
+}
+
+private struct TabsSheet: View {
+    @ObservedObject var state: BrowserState
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(state.tabs) { tab in
+                    Button {
+                        state.showTab(tab)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Image(systemName: "square.on.square")
+                                .foregroundStyle(Color.accentColor)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(tab.currentURL.host ?? "Anime Web")
+                                    .font(.body)
+                                Text(tab.currentURL.absoluteString)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            if tab.id == state.activeTabID {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions(edge: .trailing) {
+                        Button("Fechar", role: .destructive) {
+                            state.closeTab(tab)
+                        }
+                    }
+                }
+                .onMove { source, destination in
+                    state.moveTab(from: source, to: destination)
+                }
+            }
+            .navigationTitle("Abas")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Concluir") {
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            state.newTab()
+                        } label: {
+                            Label("Nova aba", systemImage: "plus")
+                        }
+
+                        Button("Fechar outras", role: .destructive) {
+                            state.closeOtherTabs()
+                        }
+                        .disabled(state.tabs.count <= 1)
+                    } label: {
+                        Label("Mais abas", systemImage: "square.on.square")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct HistorySheet: View {
+    @ObservedObject var state: BrowserState
+    @Environment(\.dismiss) private var dismiss
+
+    private var entries: [HistoryEntry] {
+        state.history.reversed()
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if entries.isEmpty {
+                    ContentUnavailableView(
+                        "Nenhuma página visitada",
+                        systemImage: "clock.arrow.circlepath",
+                        description: Text("As páginas abertas nesta sessão aparecerão aqui.")
+                    )
+                } else {
+                    List {
+                        ForEach(entries) { entry in
+                            Button {
+                                state.openHistoryEntry(entry)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(entry.title)
+                                        .font(.body)
+                                    Text(entry.url.absoluteString)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                    Text(entry.date.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .swipeActions(edge: .trailing) {
+                                Button {
+                                    state.setHomeURL(entry.url)
+                                } label: {
+                                    Label("Definir como início", systemImage: "house")
+                                }
+                                .tint(Color.accentColor)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Histórico")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Concluir") {
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}
+
+extension URL: @retroactive Identifiable {
+    public var id: String { absoluteString }
+}
+
+private struct ExternalLinkSheet: View {
+    let url: URL
+    let onOpen: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Image(systemName: "safari")
+                .font(.system(size: 36))
+                .foregroundStyle(Color.accentColor)
+
+            Text("Abrir link externo?")
+                .font(.headline)
+
+            Text(url.absoluteString)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
+
+            HStack(spacing: 12) {
+                Button("Cancelar", role: .cancel, action: onCancel)
+                    .buttonStyle(.bordered)
+
+                Button("Abrir no Safari", action: onOpen)
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(24)
+    }
+}
+
+private struct ShareSheet: UIViewControllerRepresentable {
+    let items: [URL]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 #Preview {

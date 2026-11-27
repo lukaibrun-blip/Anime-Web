@@ -1,0 +1,129 @@
+//
+//  AdBlocker.swift
+//  Anime Web
+//
+
+import WebKit
+
+/// Bloqueio local em melhor esforço: regras de conteúdo e uma barreira contra
+/// pop-ups. Não modifica o conteúdo do site nem promete remoção total de
+/// anúncios (players de terceiros podem continuar exibindo anúncios).
+final class AdBlocker {
+    static let shared = AdBlocker()
+
+    /// Chamado quando uma solicitação é identificada como anúncio; usado apenas
+    /// como estimativa de sessão, não como medição exata.
+    var onRuleBlocked: (() -> Void)?
+
+    private static let adDomains = [
+        "adservice.google.com", "doubleclick.net", "googlesyndication.com",
+        "googleadservices.com", "google-analytics.com", "googletagmanager.com",
+        "amazon-adsystem.com", "adnxs.com", "adsrvr.org", "adexchange.com",
+        "criteo.com", "taboola.com", "outbrain.com", "popads.net", "popunders.me",
+        "propellerads.com", "exoclick.com", "juicyads.com", "adsterra.com",
+        "onclick.io", "adsco.re", "adfly.io"
+    ]
+
+    private static let selectors = [
+        "#ad", "#ads", "#advert", "#advertisement", "#banner", "#popup",
+        "#popunder", "#overlay-ad", "#ad-container", "#ad-wrapper",
+        ".ad", ".ads", ".advert", ".advertisement", ".advertisement-banner",
+        ".banner-ad", ".ad-container", ".ad-wrapper", ".adbox", ".adslot",
+        ".google-ad", ".popup-overlay", ".sponsor-banner"
+    ]
+
+    private let rulesJSON: String = {
+        let domainPatterns = AdBlocker.adDomains.map { NSRegularExpression.escapedPattern(for: $0) }
+        let accessAllowlist = ["animesonlinecc.to", "youtube.com", "youtu.be", "dailymotion.com", "vimeo.com"]
+        let escapedSelectors = AdBlocker.selectors.map { $0.replacingOccurrences(of: "\"", with: "\\\"") }
+        let domainGroup = "(\(domainPatterns.joined(separator: "|")))"
+        return """
+        [
+          {
+            "trigger": { "url-filter": "^https?://[^/]*\(domainGroup)(?:/|:|$)", "url-filter-is-case-sensitive": false },
+            "action": { "type": "block" }
+          },
+          {
+            "trigger": { "url-filter": ".*", "if-domain": \(jsonArray(accessAllowlist)) },
+            "action": { "type": "css-display-none", "selector": "\(escapedSelectors.joined(separator: ", "))" }
+          }
+        ]
+        """
+    }()
+
+    /// Impede window.open e links target=_blank antes de qualquer script da página.
+    private let popUpScriptSource = """
+    (function () {
+      window.open = function () { return null; };
+      document.addEventListener('click', function (event) {
+        var target = event.target;
+        if (target && target.closest) {
+          var link = target.closest('a[target="_blank"], a[target="blank"]');
+          if (link) { event.preventDefault(); }
+        }
+      }, true);
+    })();
+    """
+
+    private var compiledRules: WKContentRuleList?
+
+    /// Estado das regras locais para exibição na tela de ajustes.
+    var rulesStatus: String {
+        if compiledRules != nil {
+            return "Regras locais ativas"
+        }
+        return "Regras locais sendo preparadas"
+    }
+
+    private init() {}
+
+    func install(into configuration: WKWebViewConfiguration) {
+        let script = WKUserScript(
+            source: popUpScriptSource,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        )
+        configuration.userContentController.addUserScript(script)
+
+        if let rules = compiledRules {
+            configuration.userContentController.add(rules)
+            return
+        }
+
+        WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "AnimeWebLocalAdRules",
+            encodedContentRuleList: rulesJSON
+        ) { [weak self] rules, _ in
+            guard let rules else { return }
+            DispatchQueue.main.async {
+                self?.compiledRules = rules
+                configuration.userContentController.add(rules)
+            }
+        }
+    }
+
+    /// Cancela redirecionamentos publicitários conhecidos; navegação legítima segue normalmente.
+    func isAdRequest(_ url: URL) -> Bool {
+        let host = url.host?.lowercased() ?? ""
+        return Self.adDomains.contains(where: { host == $0 || host.hasSuffix(".\($0)") })
+    }
+
+    func isAdRedirect(_ navigationAction: WKNavigationAction) -> Bool {
+        guard let url = navigationAction.request.url else { return false }
+        guard navigationAction.targetFrame == nil || navigationAction.targetFrame?.isMainFrame == true else {
+            return false
+        }
+        if isAdRequest(url) { return true }
+        let lower = url.absoluteString.lowercased()
+        return Self.adPathMarkers.contains { lower.contains($0) }
+    }
+
+    private static let adPathMarkers = [
+        "/ads/", "/advert", "/popunder", "/popup_ad", "=ad&", "&ad="
+    ]
+
+    private static func jsonArray(_ values: [String]) -> String {
+        let items = values.map { "\"\($0)\"" }.joined(separator: ", ")
+        return "[\(items)]"
+    }
+}

@@ -1,0 +1,48 @@
+# Anime Web
+
+Aplicativo iOS em Swift/SwiftUI que é **apenas um navegador** para [https://animesonlinecc.to](https://animesonlinecc.to). Ele abre o site diretamente em um `WKWebView`, com uma barra de ferramentas mínima em português do Brasil: **Voltar**, **Recarregar**, **Início** e **Abrir no Safari**.
+
+Este projeto **não** copia catálogo, não raspa o site, não extrai URLs de vídeo, não burla DRM e não hospeda conteúdo. Todo o conteúdo exibido vem do próprio site e de seus players de terceiros.
+
+## Como o app funciona
+
+- Abre `https://animesonlinecc.to` como página inicial.
+- Mantém cookies e sessão entre aberturas usando o armazenamento padrão do `WKWebView`.
+- Permite navegação, iframes/embeds dos players e reprodução de vídeo em tela cheia.
+- Bloqueia, em melhor esforço, pop-ups, janelas `window.open`/`target="_blank"` e alguns redirecionamentos publicitários, além de aplicar regras locais `WKContentRuleList` para domínios de anúncios e seletores de espaços publicitários.
+
+## Como gerar o IPA no GitHub
+
+O repositório tem um workflow em `.github/workflows/build.yml` que compila o app sem assinatura e publica um IPA ad hoc como artifact. Ele é executado automaticamente a cada `push` e também pode ser disparado manualmente:
+
+1. No GitHub, abra a aba **Actions** do repositório.
+2. Selecione o workflow **Build IPA** na lista à esquerda.
+3. Clique em **Run workflow**, escolha o branch e confirme em **Run workflow**. Também basta fazer um `push` para qualquer branch.
+4. Aguarde o job terminar. O runner usa macOS com Xcode 27.
+
+## Como baixar o IPA
+
+1. Na página do run, role até a seção **Artifacts**.
+2. Baixe o artifact **AnimeWeb-adhoc** (um arquivo `.zip`).
+3. Descompacte o ZIP para obter `AnimeWeb-adhoc.ipa`.
+
+O IPA é gerado sem assinatura de distribuição: ele precisa receber uma assinatura válida no iPhone antes de ser instalado.
+
+## Como instalar por sideload
+
+Use uma ferramenta de sideload com uma conta Apple ID, por exemplo **AltStore** ou **Sideloadly**:
+
+1. Instale a ferramenta no computador conforme as instruções oficiais dela e entre com seu Apple ID.
+2. Conecte o iPhone ao computador e confie neste dispositivo quando solicitado.
+3. Selecione o arquivo `AnimeWeb-adhoc.ipa` na ferramenta.
+4. Assine o app com seu Apple ID e instale no dispositivo.
+5. No iPhone, abra o app. Se a assinatura for de developimento gratuito, ela expira após cerca de 7 dias e precisa ser renovada pela ferramenta.
+
+A disponibilidade do app também depende do seu Apple ID e das regras da Apple para sideload; este projeto não fornece certificados nem assinatura corporativa.
+
+## Limitações
+
+- O site `animesonlinecc.to` e seus players de terceiros podem mudar, ficar indisponíveis ou parar de funcionar a qualquer momento. O app apenas abre o que o site serve.
+- O bloqueio de anúncios é **em melhor esforço**, feito com regras locais e uma barreira contra pop-ups. Ele não é garantido: anúncios dentro de players de terceiros podem continuar aparecendo, e novos formatos podem não ser bloqueados. **Não se promete 100% sem anúncios.**
+- Redirecionamentos publicitários são cancelados apenas quando reconhecidos pelas regras locais; outros podem escapar.
+- Como o app é um navegador, o conteúdo, a estabilidade e a reprodução dependem do site e dos embeds externos, não deste repositório.
