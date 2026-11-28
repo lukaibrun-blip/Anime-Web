@@ -33,6 +33,13 @@ final class BrowserTab: ObservableObject, Identifiable {
     @Published var isPlaying = false
     @Published var isScrolled = false
     @Published var webViewVersion = 0
+    @Published var customTitle = ""
+    var pendingPlaybackPosition: Double = 0
+
+    func resetWebView() {
+        webViewVersion += 1
+        pendingPlaybackPosition = 0
+    }
 
     var webView: WKWebView?
 }
@@ -85,6 +92,51 @@ private let playbackStatusScript = WKUserScript(
         try { window.webkit.messageHandlers.animeWebPlayback.postMessage('stopped'); } catch (error) {}
       }, false);
       document.addEventListener('DOMContentLoaded', notify, false);
+    })();
+    """,
+    injectionTime: .atDocumentStart,
+    forMainFrameOnly: false
+)
+
+private let playbackPositionScript = WKUserScript(
+    source: """
+    (function () {
+      function current() {
+        var videos = document.querySelectorAll('video');
+        for (var i = 0; i < videos.length; i++) {
+          if (!videos[i].paused && !videos[i].ended) { return videos[i]; }
+        }
+        return videos.length ? videos[0] : null;
+      }
+      function report() {
+        var video = current();
+        if (video && video.duration > 0 && isFinite(video.currentTime)) {
+          try {
+            window.webkit.messageHandlers.animeWebPosition.postMessage({
+              time: video.currentTime, href: window.location.href
+            });
+          } catch (error) {}
+        }
+      }
+      document.addEventListener('timeupdate', report, true);
+      document.addEventListener('pause', report, true);
+      window.addEventListener('pagehide', report, false);
+      document.addEventListener('DOMContentLoaded', function () {
+        try {
+          var raw = sessionStorage.getItem('__animeWebPosition');
+          if (!raw) { return; }
+          var saved = JSON.parse(raw);
+          var video = document.querySelector('video');
+          if (!video || !saved || saved.href !== window.location.href) { return; }
+          var restore = function () {
+            if (video.readyState > 0 && isFinite(saved.time)) {
+              video.currentTime = Math.min(saved.time, video.duration || saved.time);
+            }
+          };
+          if (video.readyState > 0) { restore(); }
+          else { video.addEventListener('loadedmetadata', restore, { once: true }); }
+        } catch (error) {}
+      }, false);
     })();
     """,
     injectionTime: .atDocumentStart,
@@ -166,6 +218,8 @@ struct WebView: UIViewRepresentable {
         contentController.addUserScript(zoomScript)
         contentController.addUserScript(playbackStatusScript)
         contentController.add(context.coordinator, name: "animeWebPlayback")
+        contentController.add(context.coordinator, name: "animeWebPosition")
+        contentController.addUserScript(playbackPositionScript)
         contentController.addUserScript(pictureInPictureScript)
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
@@ -179,6 +233,19 @@ struct WebView: UIViewRepresentable {
 
         tab.isLoading = true
         tab.estimatedProgress = 0
+        let position = tab.pendingPlaybackPosition
+        if position > 0 {
+            let script = """
+            (function () {
+              try {
+                sessionStorage.setItem('__animeWebPosition', JSON.stringify({
+                  time: \(position), href: '\(tab.retryURL.absoluteString)'
+                }));
+              } catch (error) {}
+            })();
+            """
+            webView.evaluateJavaScript(script) { _, _ in }
+        }
         webView.load(URLRequest(url: tab.retryURL))
 
         return webView
@@ -204,6 +271,9 @@ struct WebView: UIViewRepresentable {
         func invalidate() {
             observedWebView?.configuration.userContentController.removeScriptMessageHandler(
                 forName: "animeWebPlayback"
+            )
+            observedWebView?.configuration.userContentController.removeScriptMessageHandler(
+                forName: "animeWebPosition"
             )
             observedWebView = nil
             tab.isPlaying = false
@@ -239,6 +309,16 @@ struct WebView: UIViewRepresentable {
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
+            if message.name == "animeWebPosition" {
+                guard let body = message.body as? [String: Any],
+                      let time = body["time"] as? Double,
+                      let href = body["href"] as? String,
+                      let url = URL(string: href) else { return }
+                DispatchQueue.main.async {
+                    self.browserState.updatePlaybackPosition(time, for: url)
+                }
+                return
+            }
             guard message.name == "animeWebPlayback" else { return }
             let playing = message.body as? String == "playing"
             DispatchQueue.main.async {
@@ -269,15 +349,28 @@ struct WebView: UIViewRepresentable {
             }
 
             guard navigationAction.targetFrame?.isMainFrame == true,
-                  let url = navigationAction.request.url,
-                  url.scheme == "https" || url.scheme == "http",
-                  !browserState.isAllowedHost(url) else {
+                  let url = navigationAction.request.url else {
                 decisionHandler(.allow)
                 return
             }
 
-            browserState.externalLink = url
-            decisionHandler(.cancel)
+            if let scheme = url.scheme, scheme != "http" && scheme != "https" {
+                browserState.externalLink = url
+                decisionHandler(.cancel)
+                return
+            }
+
+            guard !browserState.isAllowedHost(url) else {
+                decisionHandler(.allow)
+                return
+            }
+
+            guard webView.url == nil else {
+                decisionHandler(.allow)
+                return
+            }
+
+            decisionHandler(.allow)
         }
 
         func webView(
@@ -323,8 +416,10 @@ struct WebView: UIViewRepresentable {
                 tab.retryURL = url
                 browserState.recordHistory(
                     url: url,
-                    title: webView.title ?? url.host ?? "Anime Web"
+                    title: webView.title ?? url.host ?? "Anime Web",
+                    playbackPosition: tab.pendingPlaybackPosition
                 )
+                tab.pendingPlaybackPosition = 0
             }
         }
 

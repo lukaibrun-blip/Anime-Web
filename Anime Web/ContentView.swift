@@ -114,15 +114,43 @@ final class BrowserState: ObservableObject {
         blockedCount += 1
     }
 
-    func recordHistory(url: URL, title: String) {
-        let entry = HistoryEntry(url: url, title: title, date: Date())
-        guard history.last?.url != url || history.last?.title != title else { return }
-        history.append(entry)
+    func recordHistory(url: URL, title: String, playbackPosition: Double = 0) {
+        let host = url.host?.lowercased() ?? "site"
+        let entry = HistoryEntry(
+            url: url,
+            title: title,
+            siteHost: host,
+            date: Date(),
+            playbackPosition: playbackPosition
+        )
+        if let index = history.firstIndex(where: { $0.url == url }) {
+            history[index] = entry
+        } else {
+            history.append(entry)
+        }
+    }
+
+    func updatePlaybackPosition(_ seconds: Double, for url: URL) {
+        guard let index = history.firstIndex(where: { $0.url == url }) else { return }
+        history[index].playbackPosition = seconds
+    }
+
+    func clearHistory() {
+        history.removeAll()
+    }
+
+    func clearHistory(for siteHost: String) {
+        history.removeAll { $0.siteHost == siteHost }
     }
 
     func openHistoryEntry(_ entry: HistoryEntry) {
         let tab = activeTab
+        if let host = tab.currentURL.host?.lowercased(), host != entry.siteHost {
+            tab.resetWebView()
+        }
+        tab.currentURL = entry.url
         tab.retryURL = entry.url
+        tab.pendingPlaybackPosition = entry.playbackPosition
         tab.webView?.load(URLRequest(url: entry.url))
         showingHistory = false
     }
@@ -636,6 +664,8 @@ private struct SitePickerSheet: View {
 private struct TabsSheet: View {
     @ObservedObject var state: BrowserState
     @Environment(\.dismiss) private var dismiss
+    @State private var renamingTab: BrowserTab?
+    @State private var newName = ""
 
     var body: some View {
         NavigationStack {
@@ -649,7 +679,7 @@ private struct TabsSheet: View {
                             Image(systemName: "square.on.square")
                                 .foregroundStyle(Color.accentColor)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(tab.currentURL.host ?? "Anime Web")
+                                Text(tab.customTitle.isEmpty ? (tab.currentURL.host ?? "Anime Web") : tab.customTitle)
                                     .font(.body)
                                 Text(tab.currentURL.absoluteString)
                                     .font(.caption)
@@ -657,6 +687,14 @@ private struct TabsSheet: View {
                                     .lineLimit(1)
                             }
                             Spacer()
+                            Button {
+                                renamingTab = tab
+                                newName = tab.customTitle
+                            } label: {
+                                Image(systemName: "pencil")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
                             if tab.id == state.activeTabID {
                                 Image(systemName: "checkmark")
                                     .foregroundStyle(Color.accentColor)
@@ -669,10 +707,28 @@ private struct TabsSheet: View {
                         Button("Fechar", role: .destructive) {
                             state.closeTab(tab)
                         }
+                        Button("Renomear") {
+                            renamingTab = tab
+                            newName = tab.customTitle
+                        }
+                        .tint(Color.accentColor)
                     }
                 }
                 .onMove { source, destination in
                     state.moveTab(from: source, to: destination)
+                }
+            }
+            .alert("Renomear aba", isPresented: Binding(
+                get: { renamingTab != nil },
+                set: { if !$0 { renamingTab = nil } }
+            )) {
+                TextField("Nome da aba", text: $newName)
+                Button("Cancelar", role: .cancel) {
+                    renamingTab = nil
+                }
+                Button("Salvar") {
+                    renamingTab?.customTitle = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    renamingTab = nil
                 }
             }
             .navigationTitle("Abas")
@@ -707,9 +763,17 @@ private struct TabsSheet: View {
 private struct HistorySheet: View {
     @ObservedObject var state: BrowserState
     @Environment(\.dismiss) private var dismiss
+    @State private var selectedSite = "Todos"
+
+    private var sites: [String] {
+        ["Todos"] + Array(Set(state.history.map(\.siteHost))).sorted()
+    }
 
     private var entries: [HistoryEntry] {
-        state.history.reversed()
+        let filtered = selectedSite == "Todos"
+            ? state.history
+            : state.history.filter { $0.siteHost == selectedSite }
+        return filtered.reversed()
     }
 
     var body: some View {
@@ -723,6 +787,14 @@ private struct HistorySheet: View {
                     )
                 } else {
                     List {
+                        Section {
+                            Picker("Site", selection: $selectedSite) {
+                                ForEach(sites, id: \.self) { site in
+                                    Text(site == "Todos" ? "Todos os sites" : site)
+                                        .tag(site)
+                                }
+                            }
+                        }
                         ForEach(entries) { entry in
                             Button {
                                 state.openHistoryEntry(entry)
@@ -737,6 +809,11 @@ private struct HistorySheet: View {
                                     Text(entry.date.formatted(date: .abbreviated, time: .shortened))
                                         .font(.caption2)
                                         .foregroundStyle(.tertiary)
+                                    if entry.playbackPosition > 0 {
+                                        Text("Vídeo em \(Int(entry.playbackPosition / 60)) min")
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                    }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
@@ -749,6 +826,12 @@ private struct HistorySheet: View {
                                     Label("Definir como início", systemImage: "house")
                                 }
                                 .tint(Color.accentColor)
+
+                                Button(role: .destructive) {
+                                    state.history.removeAll { $0.id == entry.id }
+                                } label: {
+                                    Label("Apagar", systemImage: "trash")
+                                }
                             }
                         }
                     }
@@ -759,6 +842,15 @@ private struct HistorySheet: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Concluir") {
                         dismiss()
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Apagar histórico", role: .destructive) {
+                        if selectedSite == "Todos" {
+                            state.clearHistory()
+                        } else {
+                            state.clearHistory(for: selectedSite)
+                        }
                     }
                 }
             }

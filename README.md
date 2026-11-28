@@ -11,6 +11,12 @@ Este projeto **não** copia catálogo, não raspa sites, não extrai URLs de ví
 - Em **Ajustes → Sites**, adicione sites próprios, remova os que não quiser ou restaure a lista padrão.
 - A lista é salva apenas no dispositivo. Qualidade, dublagem e disponibilidade dependem de cada site.
 
+## Histórico e abas
+
+- O histórico pode ser filtrado por site; deslize uma entrada para apagá-la ou use **Apagar histórico** para limpar tudo (ou só o site selecionado).
+- As abas podem ser renomeadas e fechadas pelo gerenciador (além do botão **Fechar outras**).
+- Ao reabrir uma página do histórico, o app tenta retomar o vídeo no minuto em que você parou. Isso depende do player de terceiros expor a posição; se o site recarregar o vídeo do início, o app não consegue forçar a retomada.
+
 ## Como o app funciona
 
 - Abre `https://animesonlinecc.to` como página inicial.
