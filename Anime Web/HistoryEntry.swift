@@ -5,7 +5,7 @@
 
 import Foundation
 
-struct HistoryEntry: Identifiable, Equatable {
+struct HistoryEntry: Identifiable, Codable, Equatable {
     let id = UUID()
     let url: URL
     let title: String

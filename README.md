@@ -10,6 +10,11 @@ Este projeto **não** copia catálogo, não raspa sites, não extrai URLs de ví
 - Cada aba mantém seu próprio site e estado, e pode ser fechada pelo gerenciador.
 - Em **Ajustes → Sites**, adicione sites próprios, remova os que não quiser ou restaure a lista padrão.
 - A lista é salva apenas no dispositivo. Qualidade, dublagem e disponibilidade dependem de cada site.
+- **Animes**: Animes Online CC, AnimeFire e Crunchyroll. **Filmes**: Pluto TV, Só Filmes Dublados (canal do YouTube) e Crunchyroll. Crunchyroll exige assinatura para assistir; os demais são gratuitos, mas podem ter anúncios ou exigir login para recursos extras.
+
+## Sessão salva
+
+- As abas, a aba ativa e o histórico são salvos no dispositivo e restaurados quando você reabre o app. As páginas são recarregadas ao abrir — vídeos não continuam tocando em segundo plano.
 
 ## Histórico e abas
 

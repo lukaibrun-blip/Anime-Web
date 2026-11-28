@@ -6,6 +6,11 @@
 import SwiftUI
 import WebKit
 
+struct SessionSnapshot: Codable {
+    let tabs: [SavedTab]
+    let activeTabID: UUID?
+}
+
 enum UserAgentMode: String {
     case ios
     case desktop
@@ -30,12 +35,39 @@ final class BrowserState: ObservableObject {
     static let defaultHomeURL = URL(string: "https://animesonlinecc.to")!
     private static let customHomeKey = "AnimeWebCustomHomeURL"
     private static let sitesKey = "AnimeWebSites"
+    private static let sessionKey = "AnimeWebSession"
+    private static let historyKey = "AnimeWebHistory"
+    private static let migrationKey = "AnimeWebSitesMigration1"
 
     @Published var sites: [AnimeSite] = {
-        guard let data = UserDefaults.standard.data(forKey: BrowserState.sitesKey),
-              let saved = try? JSONDecoder().decode([AnimeSite].self, from: data),
-              !saved.isEmpty else { return AnimeSite.defaults }
-        return saved
+        var migrated = false
+        var result: [AnimeSite] = AnimeSite.defaults
+        if let data = UserDefaults.standard.data(forKey: BrowserState.sitesKey),
+           let saved = try? JSONDecoder().decode([AnimeSite].self, from: data),
+           !saved.isEmpty {
+            result = saved
+        }
+        if !UserDefaults.standard.bool(forKey: BrowserState.migrationKey) {
+            result = result.compactMap { site in
+                if site.address.contains("betteranime") { return nil }
+                if site.address.contains("animefire.plus") {
+                    var updated = site
+                    updated.address = "https://animefire.one"
+                    return updated
+                }
+                return site
+            }
+            let known = Set(result.map(\.address))
+            result += AnimeSite.defaults.filter { !known.contains($0.address) }
+            migrated = true
+        }
+        if migrated {
+            if let data = try? JSONEncoder().encode(result) {
+                UserDefaults.standard.set(data, forKey: BrowserState.sitesKey)
+            }
+            UserDefaults.standard.set(true, forKey: BrowserState.migrationKey)
+        }
+        return result
     }() {
         didSet {
             if let data = try? JSONEncoder().encode(sites) {
@@ -53,14 +85,20 @@ final class BrowserState: ObservableObject {
         return url
     }()
 
-    @Published var tabs: [BrowserTab] = [BrowserTab()]
-    @Published var activeTabID = UUID()
+    @Published var tabs: [BrowserTab] = BrowserState.restoreTabs()
+    @Published var activeTabID: UUID = BrowserState.restoreActiveTabID()
     @Published var shareItems: [URL]?
     @Published var showCopiedToast = false
     @Published var showingSettings = false
     @Published var showingTabs = false
     @Published var showingHistory = false
-    @Published var history: [HistoryEntry] = []
+    @Published var isSearchBarVisible = false
+    @Published var searchText = ""
+    @Published var history: [HistoryEntry] = {
+        guard let data = UserDefaults.standard.data(forKey: BrowserState.historyKey),
+              let saved = try? JSONDecoder().decode([HistoryEntry].self, from: data) else { return [] }
+        return saved
+    }()
     @Published var blockedCount = 0
     @Published var isJavaScriptEnabled = true
     @Published var isAdBlockingEnabled = true
@@ -70,6 +108,45 @@ final class BrowserState: ObservableObject {
     static let allowedHosts = [
         "animesonlinecc.to", "youtube.com", "youtu.be", "dailymotion.com", "vimeo.com"
     ]
+
+    static func restoreTabs() -> [BrowserTab] {
+        guard let data = UserDefaults.standard.data(forKey: sessionKey),
+              let saved = try? JSONDecoder().decode(SessionSnapshot.self, from: data) else {
+            return [BrowserTab()]
+        }
+        let restored = saved.tabs.compactMap { item -> BrowserTab? in
+            guard let url = URL(string: item.url), url.host != nil else { return nil }
+            let tab = BrowserTab(homeURL: url)
+            tab.currentURL = url
+            tab.retryURL = url
+            tab.customTitle = item.customTitle
+            return tab
+        }
+        return restored.isEmpty ? [BrowserTab()] : restored
+    }
+
+    static func restoreActiveTabID() -> UUID {
+        guard let data = UserDefaults.standard.data(forKey: sessionKey),
+              let saved = try? JSONDecoder().decode(SessionSnapshot.self, from: data),
+              let active = saved.activeTabID else { return UUID() }
+        return active
+    }
+
+    func saveSession() {
+        let savedTabs = tabs.map {
+            SavedTab(id: $0.id, url: $0.currentURL.absoluteString, customTitle: $0.customTitle)
+        }
+        let snapshot = SessionSnapshot(tabs: savedTabs, activeTabID: activeTabID)
+        if let data = try? JSONEncoder().encode(snapshot) {
+            UserDefaults.standard.set(data, forKey: Self.sessionKey)
+        }
+    }
+
+    func saveHistory() {
+        if let data = try? JSONEncoder().encode(history) {
+            UserDefaults.standard.set(data, forKey: Self.historyKey)
+        }
+    }
 
     var homeURL: URL {
         customHomeURL ?? Self.defaultHomeURL
@@ -110,6 +187,46 @@ final class BrowserState: ObservableObject {
         sites = AnimeSite.defaults
     }
 
+    func site(for url: URL) -> AnimeSite? {
+        guard let host = url.host?.lowercased() else { return nil }
+        return sites.first { site in
+            guard let siteHost = site.url?.host?.lowercased() else { return false }
+            return host == siteHost || host.hasSuffix(".\(siteHost)")
+        }
+    }
+
+    func shouldBlockAds(in url: URL) -> Bool {
+        guard isJavaScriptEnabled, isAdBlockingEnabled else { return false }
+        return site(for: url)?.blockingMode != .off
+    }
+
+    func setCategory(_ category: SiteCategory, for site: AnimeSite) {
+        guard let index = sites.firstIndex(where: { $0.id == site.id }) else { return }
+        sites[index].category = category
+    }
+
+    func setBlockingMode(_ mode: SiteBlockingMode, for site: AnimeSite) {
+        guard let index = sites.firstIndex(where: { $0.id == site.id }) else { return }
+        sites[index].blockingMode = mode
+        for tab in tabs where self.site(for: tab.currentURL)?.id == site.id {
+            tab.webViewVersion += 1
+        }
+    }
+
+    func toggleFavorite(_ site: AnimeSite) {
+        guard let index = sites.firstIndex(where: { $0.id == site.id }) else { return }
+        sites[index].isFavorite.toggle()
+    }
+
+    func moveSite(from source: IndexSet, to destination: Int) {
+        sites.move(fromOffsets: source, toOffset: destination)
+    }
+
+    func removeSites(at offsets: IndexSet) {
+        guard sites.count > offsets.count else { return }
+        sites.remove(atOffsets: offsets)
+    }
+
     func recordBlock() {
         blockedCount += 1
     }
@@ -128,19 +245,23 @@ final class BrowserState: ObservableObject {
         } else {
             history.append(entry)
         }
+        saveHistory()
     }
 
     func updatePlaybackPosition(_ seconds: Double, for url: URL) {
         guard let index = history.firstIndex(where: { $0.url == url }) else { return }
         history[index].playbackPosition = seconds
+        saveHistory()
     }
 
     func clearHistory() {
         history.removeAll()
+        saveHistory()
     }
 
     func clearHistory(for siteHost: String) {
         history.removeAll { $0.siteHost == siteHost }
+        saveHistory()
     }
 
     func openHistoryEntry(_ entry: HistoryEntry) {
@@ -170,6 +291,7 @@ final class BrowserState: ObservableObject {
             outgoing.isPlaying = false
         }
         activeTabID = tab.id
+        saveSession()
     }
 
     func newTab(with url: URL? = nil) {
@@ -183,6 +305,18 @@ final class BrowserState: ObservableObject {
         tabs.append(tab)
         activeTabID = tab.id
         showingTabs = false
+        saveSession()
+    }
+
+    func duplicateTab(_ source: BrowserTab) {
+        let tab = BrowserTab(homeURL: homeURL)
+        tab.retryURL = source.currentURL
+        tab.currentURL = source.currentURL
+        tab.customTitle = source.customTitle
+        tabs.append(tab)
+        activeTabID = tab.id
+        showingTabs = false
+        saveSession()
     }
 
     func closeTab(_ tab: BrowserTab) {
@@ -192,14 +326,17 @@ final class BrowserState: ObservableObject {
         if activeTabID == tab.id {
             activeTabID = tabs[min(index, tabs.count - 1)].id
         }
+        saveSession()
     }
 
     func closeOtherTabs() {
         tabs = tabs.filter { $0.id == activeTabID }
+        saveSession()
     }
 
     func moveTab(from source: IndexSet, to destination: Int) {
         tabs.move(fromOffsets: source, toOffset: destination)
+        saveSession()
     }
 
     func clearSiteData() {
@@ -253,6 +390,20 @@ final class BrowserState: ObservableObject {
         let scrollView = activeTab.webView?.scrollView
         scrollView?.setContentOffset(CGPoint(x: scrollView?.contentOffset.x ?? 0, y: 0), animated: true)
     }
+
+    func find(_ text: String) {
+        guard let interaction = activeTab.webView?.findInteraction else { return }
+        if !text.isEmpty {
+            interaction.searchText = text
+        }
+        interaction.presentFindNavigator(showingReplace: false)
+    }
+
+    func closeSearch() {
+        isSearchBarVisible = false
+        searchText = ""
+        activeTab.webView?.findInteraction?.dismissFindNavigator()
+    }
 }
 
 struct ContentView: View {
@@ -268,6 +419,10 @@ struct ContentView: View {
         VStack(spacing: 0) {
             toolbar
             progressBar
+
+            if state.isSearchBarVisible {
+                searchBar
+            }
 
             ZStack {
                 WebView(tab: state.activeTab, browserState: state)
@@ -389,6 +544,8 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
+                state.saveSession()
+                state.saveHistory()
                 PictureInPictureController.request(in: state.activeTab.webView)
             }
             updateIdleTimer()
@@ -413,6 +570,35 @@ struct ContentView: View {
         UIApplication.shared.isIdleTimerDisabled = state.activeTab.isPlaying
     }
 
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("Buscar na página", text: $state.searchText)
+                .textFieldStyle(.plain)
+                .onSubmit {
+                    state.find(state.searchText)
+                }
+            Button {
+                state.find(state.searchText)
+            } label: {
+                Image(systemName: "magnifyingglass")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Próximo")
+            Button {
+                state.closeSearch()
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Fechar busca")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(.regularMaterial)
+    }
+
     private var toolbar: some View {
         HStack(spacing: 6) {
             circleButton(
@@ -422,10 +608,30 @@ struct ContentView: View {
             ) {
                 state.goBack()
             }
+            .keyboardShortcut(.leftArrow, modifiers: .command)
 
-            circleButton(systemImage: "arrow.clockwise", label: "Recarregar") {
+            Button {
                 state.reload()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundStyle(Color(uiColor: .label))
+                    .frame(width: buttonSize, height: buttonSize)
+                    .background(Color(uiColor: .secondarySystemFill))
+                    .clipShape(Circle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Recarregar")
+            .keyboardShortcut("r", modifiers: .command)
+
+            Button {
+                state.goForward()
+            } label: {
+                EmptyView()
+            }
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
+            .keyboardShortcut(.rightArrow, modifiers: .command)
 
             Text("Anime Web")
                 .font(.headline)
@@ -461,6 +667,12 @@ struct ContentView: View {
                     state.shareItems = [state.activeTab.currentURL]
                 } label: {
                     Label("Compartilhar", systemImage: "square.and.arrow.up")
+                }
+
+                Button {
+                    state.isSearchBarVisible = true
+                } label: {
+                    Label("Buscar na página", systemImage: "magnifyingglass")
                 }
 
                 Button {
@@ -608,12 +820,27 @@ private struct NavigationEdgeGestures: View {
 private struct SitePickerSheet: View {
     @ObservedObject var state: BrowserState
     @Environment(\.dismiss) private var dismiss
+    @State private var category: SiteCategory = .anime
+
+    private var sortedSites: [AnimeSite] {
+        state.sites.filter { $0.category == category }.sorted { first, second in
+            if first.isFavorite != second.isFavorite { return first.isFavorite }
+            return false
+        }
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                Section("Escolha um site para a nova aba") {
-                    ForEach(state.sites) { site in
+                Section {
+                    Picker("Categoria", selection: $category) {
+                        Text("Animes").tag(SiteCategory.anime)
+                        Text("Filmes").tag(SiteCategory.movie)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Section(category == .anime ? "Escolha um site de anime" : "Escolha um site de filmes") {
+                    ForEach(sortedSites) { site in
                         Button {
                             if let url = site.url {
                                 state.newTab(with: url)
@@ -621,8 +848,13 @@ private struct SitePickerSheet: View {
                             dismiss()
                         } label: {
                             HStack {
-                                Image(systemName: "safari")
-                                    .foregroundStyle(Color.accentColor)
+                                if site.isFavorite {
+                                    Image(systemName: "star.fill")
+                                        .foregroundStyle(.yellow)
+                                } else {
+                                    Image(systemName: "safari")
+                                        .foregroundStyle(Color.accentColor)
+                                }
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(site.name)
                                         .font(.body)
@@ -710,6 +942,10 @@ private struct TabsSheet: View {
                         Button("Renomear") {
                             renamingTab = tab
                             newName = tab.customTitle
+                        }
+                        .tint(Color.accentColor)
+                        Button("Duplicar") {
+                            state.duplicateTab(tab)
                         }
                         .tint(Color.accentColor)
                     }

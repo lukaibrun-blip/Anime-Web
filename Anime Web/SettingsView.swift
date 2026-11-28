@@ -86,9 +86,17 @@ struct SettingsView: View {
                     }
 
                     section("SITES") {
-                        VStack(alignment: .leading, spacing: 10) {
+                        List {
                             ForEach(state.sites) { site in
                                 HStack {
+                                    Button {
+                                        state.toggleFavorite(site)
+                                    } label: {
+                                        Image(systemName: site.isFavorite ? "star.fill" : "star")
+                                            .foregroundStyle(site.isFavorite ? .yellow : .secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(site.isFavorite ? "Remover dos favoritos" : "Marcar como favorito")
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(site.name)
                                             .font(.subheadline)
@@ -96,6 +104,32 @@ struct SettingsView: View {
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
+                                        Menu {
+                                            ForEach([SiteBlockingMode.standard, .strict, .off], id: \.self) { mode in
+                                                Button {
+                                                    state.setBlockingMode(mode, for: site)
+                                                } label: {
+                                                    Label(mode.title, systemImage: site.blockingMode == mode ? "checkmark" : "")
+                                                }
+                                            }
+                                        } label: {
+                                            Text("Bloqueio: \(site.blockingMode.title)")
+                                                .font(.caption2)
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                        Menu {
+                                            ForEach([SiteCategory.anime, .movie], id: \.self) { category in
+                                                Button {
+                                                    state.setCategory(category, for: site)
+                                                } label: {
+                                                    Label(category == .anime ? "Animes" : "Filmes", systemImage: site.category == category ? "checkmark" : "")
+                                                }
+                                            }
+                                        } label: {
+                                            Text(site.category == .anime ? "Categoria: Animes" : "Categoria: Filmes")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
                                     }
                                     Spacer()
                                     Button {
@@ -108,7 +142,22 @@ struct SettingsView: View {
                                     .disabled(state.sites.count <= 1)
                                 }
                             }
+                            .onMove { source, destination in
+                                state.moveSite(from: source, to: destination)
+                            }
+                            .onDelete { offsets in
+                                state.removeSites(at: offsets)
+                            }
+                        }
+                        .listStyle(.plain)
+                        .frame(height: CGFloat(state.sites.count) * 78 + 16)
+                        .modifier(SettingsCard())
 
+                        Text("Bloqueio em melhor esforço: regras locais podem não remover anúncios dentro de players de terceiros.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+
+                        VStack(alignment: .leading, spacing: 10) {
                             Button {
                                 state.addSite(name: newSiteName, address: newSiteAddress)
                                 newSiteName = ""

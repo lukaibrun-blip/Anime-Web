@@ -12,6 +12,12 @@ extension Notification.Name {
     static let playbackStateChanged = Notification.Name("playbackStateChanged")
 }
 
+struct SavedTab: Codable {
+    let id: UUID
+    let url: String
+    let customTitle: String
+}
+
 final class BrowserTab: ObservableObject, Identifiable {
     let id = UUID()
     let homeURL: URL
@@ -211,7 +217,7 @@ struct WebView: UIViewRepresentable {
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.allowsPictureInPictureMediaPlayback = true
         configuration.defaultWebpagePreferences.allowsContentJavaScript = browserState.isJavaScriptEnabled
-        if browserState.isAdBlockingEnabled {
+        if browserState.shouldBlockAds(in: tab.retryURL) {
             AdBlocker.shared.install(into: configuration)
         }
         let contentController = configuration.userContentController
@@ -227,6 +233,7 @@ struct WebView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
+        webView.isFindInteractionEnabled = true
 
         tab.webView = webView
         context.coordinator.observe(webView)
@@ -332,8 +339,9 @@ struct WebView: UIViewRepresentable {
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
         ) {
+            let blockingEnabled = browserState.shouldBlockAds(in: tab.currentURL)
             if navigationAction.navigationType == .other,
-               browserState.isAdBlockingEnabled,
+               blockingEnabled,
                let url = navigationAction.request.url,
                navigationAction.targetFrame?.isMainFrame == false,
                AdBlocker.shared.isAdRequest(url) {
@@ -342,7 +350,7 @@ struct WebView: UIViewRepresentable {
                 return
             }
 
-            if browserState.isAdBlockingEnabled && AdBlocker.shared.isAdRedirect(navigationAction) {
+            if blockingEnabled && AdBlocker.shared.isAdRedirect(navigationAction) {
                 browserState.recordBlock()
                 decisionHandler(.cancel)
                 return
@@ -420,6 +428,7 @@ struct WebView: UIViewRepresentable {
                     playbackPosition: tab.pendingPlaybackPosition
                 )
                 tab.pendingPlaybackPosition = 0
+                browserState.saveSession()
             }
         }
 
