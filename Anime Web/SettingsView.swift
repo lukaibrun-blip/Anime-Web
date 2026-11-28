@@ -8,6 +8,8 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var state: BrowserState
     @Environment(\.dismiss) private var dismiss
+    @State private var newSiteName = ""
+    @State private var newSiteAddress = ""
 
     private var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
@@ -81,6 +83,59 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                    }
+
+                    section("SITES") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(state.sites) { site in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(site.name)
+                                            .font(.subheadline)
+                                        Text(site.address)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Button {
+                                        state.removeSite(site)
+                                    } label: {
+                                        Image(systemName: "minus.circle.fill")
+                                            .foregroundStyle(.red)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(state.sites.count <= 1)
+                                }
+                            }
+
+                            Button {
+                                state.addSite(name: newSiteName, address: newSiteAddress)
+                                newSiteName = ""
+                                newSiteAddress = ""
+                            } label: {
+                                Label("Adicionar site", systemImage: "plus")
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Color.accentColor)
+                            .disabled(newSiteName.isEmpty || newSiteAddress.isEmpty)
+
+                            TextField("Nome", text: $newSiteName)
+                                .textFieldStyle(.roundedBorder)
+
+                            TextField("https://exemplo.com", text: $newSiteAddress)
+                                .textFieldStyle(.roundedBorder)
+                                .textInputAutocapitalization(.never)
+                                .keyboardType(.URL)
+
+                            Button("Restaurar sites padrão") {
+                                state.resetSites()
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .font(.caption)
+                        }
+                        .modifier(SettingsCard())
                     }
 
                     section("PRIVACIDADE") {

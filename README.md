@@ -1,8 +1,15 @@
 # Anime Web
 
-Aplicativo iOS em Swift/SwiftUI que é **apenas um navegador** para [https://animesonlinecc.to](https://animesonlinecc.to). Ele abre o site diretamente em um `WKWebView`, com uma barra de ferramentas mínima em português do Brasil: **Voltar**, **Recarregar**, **Início** e **Abrir no Safari**.
+Aplicativo iOS em Swift/SwiftUI que é **apenas um navegador** para sites de anime, incluindo [https://animesonlinecc.to](https://animesonlinecc.to). Ele abre os sites diretamente em um `WKWebView`, com uma barra de ferramentas mínima em português do Brasil: **Voltar**, **Recarregar**, **Início** e o menu **Mais**.
 
-Este projeto **não** copia catálogo, não raspa o site, não extrai URLs de vídeo, não burla DRM e não hospeda conteúdo. Todo o conteúdo exibido vem do próprio site e de seus players de terceiros.
+Este projeto **não** copia catálogo, não raspa sites, não extrai URLs de vídeo, não burla DRM e não hospeda conteúdo. Todo o conteúdo exibido vem dos próprios sites e de seus players de terceiros.
+
+## Vários sites
+
+- Ao tocar em **Nova aba** (no menu **Mais** ou no gerenciador de abas), escolha qual site abrir nessa aba.
+- Cada aba mantém seu próprio site e estado, e pode ser fechada pelo gerenciador.
+- Em **Ajustes → Sites**, adicione sites próprios, remova os que não quiser ou restaure a lista padrão.
+- A lista é salva apenas no dispositivo. Qualidade, dublagem e disponibilidade dependem de cada site.
 
 ## Como o app funciona
 

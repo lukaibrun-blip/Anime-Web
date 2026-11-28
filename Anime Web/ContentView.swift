@@ -29,6 +29,22 @@ enum UserAgentMode: String {
 final class BrowserState: ObservableObject {
     static let defaultHomeURL = URL(string: "https://animesonlinecc.to")!
     private static let customHomeKey = "AnimeWebCustomHomeURL"
+    private static let sitesKey = "AnimeWebSites"
+
+    @Published var sites: [AnimeSite] = {
+        guard let data = UserDefaults.standard.data(forKey: BrowserState.sitesKey),
+              let saved = try? JSONDecoder().decode([AnimeSite].self, from: data),
+              !saved.isEmpty else { return AnimeSite.defaults }
+        return saved
+    }() {
+        didSet {
+            if let data = try? JSONEncoder().encode(sites) {
+                UserDefaults.standard.set(data, forKey: Self.sitesKey)
+            }
+        }
+    }
+
+    @Published var showingSitePicker = false
 
     @Published var customHomeURL: URL? = {
         guard let string = UserDefaults.standard.string(forKey: BrowserState.customHomeKey),
@@ -70,7 +86,28 @@ final class BrowserState: ObservableObject {
 
     func isAllowedHost(_ url: URL) -> Bool {
         guard let host = url.host?.lowercased() else { return false }
-        return Self.allowedHosts.contains { host == $0 || host.hasSuffix(".\($0)") }
+        if Self.allowedHosts.contains(where: { host == $0 || host.hasSuffix(".\($0)") }) {
+            return true
+        }
+        return sites.contains { site in
+            guard let siteHost = site.url?.host?.lowercased() else { return false }
+            return host == siteHost || host.hasSuffix(".\(siteHost)")
+        }
+    }
+
+    func addSite(name: String, address: String) {
+        let site = AnimeSite(name: name, address: address)
+        guard site.url != nil else { return }
+        sites.append(site)
+    }
+
+    func removeSite(_ site: AnimeSite) {
+        guard sites.count > 1 else { return }
+        sites.removeAll { $0.id == site.id }
+    }
+
+    func resetSites() {
+        sites = AnimeSite.defaults
     }
 
     func recordBlock() {
@@ -141,13 +178,9 @@ final class BrowserState: ObservableObject {
         let dataStore = WKWebsiteDataStore.default()
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         dataStore.fetchDataRecords(ofTypes: types) { records in
-            let siteRecords = records.filter { record in
-                let domain = record.displayName.lowercased()
-                return domain == "animesonlinecc.to" || domain.hasSuffix(".animesonlinecc.to")
-            }
             dataStore.removeData(
                 ofTypes: types,
-                for: siteRecords
+                for: records
             ) { }
         }
     }
@@ -315,6 +348,10 @@ struct ContentView: View {
         }
         .sheet(isPresented: $state.showingTabs) {
             TabsSheet(state: state)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $state.showingSitePicker) {
+            SitePickerSheet(state: state)
                 .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $state.showingHistory) {
@@ -540,6 +577,62 @@ private struct NavigationEdgeGestures: View {
     }
 }
 
+private struct SitePickerSheet: View {
+    @ObservedObject var state: BrowserState
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Escolha um site para a nova aba") {
+                    ForEach(state.sites) { site in
+                        Button {
+                            if let url = site.url {
+                                state.newTab(with: url)
+                            }
+                            dismiss()
+                        } label: {
+                            HStack {
+                                Image(systemName: "safari")
+                                    .foregroundStyle(Color.accentColor)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(site.name)
+                                        .font(.body)
+                                    Text(site.address)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Image(systemName: "plus")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .navigationTitle("Novo site")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancelar") {
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        state.showingSettings = true
+                        dismiss()
+                    } label: {
+                        Label("Editar sites", systemImage: "gearshape")
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct TabsSheet: View {
     @ObservedObject var state: BrowserState
     @Environment(\.dismiss) private var dismiss
@@ -592,7 +685,8 @@ private struct TabsSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
-                            state.newTab()
+                            dismiss()
+                            state.showingSitePicker = true
                         } label: {
                             Label("Nova aba", systemImage: "plus")
                         }
