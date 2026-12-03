@@ -31,18 +31,27 @@ Este projeto **não** copia catálogo, não raspa sites, não extrai URLs de ví
 
 ## Como gerar o IPA no GitHub
 
-O repositório tem um workflow em `.github/workflows/build.yml` que compila o app sem assinatura e publica um IPA ad hoc como artifact. Ele é executado automaticamente a cada `push` e também pode ser disparado manualmente:
+O repositório tem um workflow em `.github/workflows/build.yml` que compila o app sem assinatura, publica o IPA como artifact e cria um **Release** com o IPA anexado. Ele roda automaticamente a cada `push` e também pode ser disparado manualmente:
 
 1. No GitHub, abra a aba **Actions** do repositório.
 2. Selecione o workflow **Build IPA** na lista à esquerda.
-3. Clique em **Run workflow**, escolha o branch e confirme em **Run workflow**. Também basta fazer um `push` para qualquer branch.
-4. Aguarde o job terminar. O runner usa macOS com Xcode 27.
+3. Clique em **Run workflow** e escolha o branch.
+4. Opcionalmente preencha:
+   - **version**: força a versão do release (ex.: `0.9.0`). Vazio usa a versão do projeto.
+   - **source_ref**: commit, tag ou branch a compilar (ex.: `a527420`). Serve para **republicar uma versão antiga** como release.
+5. Confirme em **Run workflow**.
+
+O runner usa macOS com Xcode 27 e não precisa de certificado: o IPA sai sem assinatura.
 
 ## Como baixar o IPA
 
-1. Na página do run, role até a seção **Artifacts**.
-2. Baixe o artifact **AnimeWeb-adhoc** (um arquivo `.zip`).
-3. Descompacte o ZIP para obter `AnimeWeb-adhoc.ipa`.
+Cada build vira um release próprio, com tag `v<versão>-b<build>`, do mais antigo ao mais recente:
+
+1. No repositório, abra a aba **Releases** (ou **Código → Releases**, no menu da direita).
+2. Escolha a versão desejada.
+3. Baixe o arquivo `AnimeWeb-<versão>-adhoc.ipa` em **Assets**.
+
+Se preferir pelo run: aba **Actions** → o run → **Artifacts** → **AnimeWeb-adhoc** (um `.zip` com o IPA dentro, disponível por 30 dias).
 
 O IPA é gerado sem assinatura de distribuição: ele precisa receber uma assinatura válida no iPhone antes de ser instalado.
 

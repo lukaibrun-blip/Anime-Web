@@ -3,6 +3,18 @@ name: Build IPA
 on:
   push:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Versão do release (ex.: 0.9.0). Vazio usa a versão do projeto."
+        required: false
+        default: ""
+      source_ref:
+        description: "Commit, tag ou branch a compilar. Vazio usa o ref deste run."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -12,6 +24,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Checkout da versão escolhida
+        if: ${{ inputs.source_ref != '' }}
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin "$SOURCE_REF"
+          git checkout --detach FETCH_HEAD
 
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
@@ -39,7 +60,19 @@ jobs:
           set -euo pipefail
           APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Anime Web.app"
           STAGE="$RUNNER_TEMP/ipa-stage"
-          OUTPUT="$GITHUB_WORKSPACE/AnimeWeb-adhoc.ipa"
+
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ]; then
+            VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "Anime Web/Info.plist")
+          fi
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "Anime Web/Info.plist" || true)
+          if [ -z "$BUILD" ]; then BUILD=1; fi
+
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "APP_BUILD=$BUILD" >> "$GITHUB_ENV"
+          echo "IPA_NAME=AnimeWeb-${VERSION}-adhoc.ipa" >> "$GITHUB_ENV"
+
+          OUTPUT="$GITHUB_WORKSPACE/AnimeWeb-${VERSION}-adhoc.ipa"
           if [ ! -d "$APP" ]; then
             echo "App bundle not found at $APP" >&2
             exit 1
@@ -49,7 +82,7 @@ jobs:
           ditto "$APP" "$STAGE/Payload/Anime Web.app"
           /usr/libexec/PlistBuddy -c "Add :itemName string Anime Web" \
             -c "Add :bundleIdentifier string com.organizationName.Anime-Web" \
-            -c "Add :bundleVersion string 1.0" \
+            -c "Add :bundleVersion string $VERSION" \
             "$STAGE/iTunesMetadata.plist"
           cd "$STAGE"
           zip -qry -X "$OUTPUT" Payload iTunesMetadata.plist
@@ -60,6 +93,51 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AnimeWeb-adhoc
-          path: AnimeWeb-adhoc.ipa
+          path: AnimeWeb-*-adhoc.ipa
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ github.event_name == 'workflow_dispatch' || github.ref_name == 'main' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ env.APP_VERSION }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}-b${GITHUB_RUN_NUMBER}"
+          TITLE="Anime Web ${VERSION} (build ${GITHUB_RUN_NUMBER})"
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          SUBJECT=$(git log -1 --pretty=%s)
+
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          IPA ad hoc **sem assinatura**, gerado automaticamente pelo workflow Build IPA.
+
+          - Versão: ${VERSION}
+          - Build: ${GITHUB_RUN_NUMBER}
+          - Commit: ${SHORT_SHA} — ${SUBJECT}
+
+          ## Como instalar
+
+          1. Baixe o \`AnimeWeb-${VERSION}-adhoc.ipa\` abaixo.
+          2. Assine com seu Apple ID usando AltStore, Sideloadly ou similar.
+          3. Instale no iPhone e abra o app.
+
+          Assinatura gratuita expira em cerca de 7 dias e precisa ser renovada pela ferramenta.
+
+          ## Limitações
+
+          - É apenas um navegador: o conteúdo vem dos sites e dos players de terceiros.
+          - O bloqueio de anúncios é em melhor esforço; anúncios dentro de players de terceiros podem continuar.
+          - Sites e players podem ficar indisponíveis a qualquer momento.
+          EOF
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "AnimeWeb-${VERSION}-adhoc.ipa" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "AnimeWeb-${VERSION}-adhoc.ipa" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$(git rev-parse HEAD)" \
+              --title "$TITLE" \
+              --notes-file "$RUNNER_TEMP/notes.md" \
+              --latest
+          fi
