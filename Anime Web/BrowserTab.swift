@@ -54,19 +54,16 @@ private let zoomScript = WKUserScript(
     source: """
     (function () {
       var meta = document.querySelector('meta[name="viewport"]');
-      if (!meta) {
-        meta = document.createElement('meta');
-        meta.name = 'viewport';
-        document.documentElement.appendChild(meta);
-      }
+      if (!meta) { return; }
       var content = meta.getAttribute('content') || '';
-      if (content.indexOf('user-scalable=no') !== -1) {
-        content = content.replace(/user-scalable\\s*=\\s*no/, 'user-scalable=yes');
+      if (!content) { return; }
+      var updated = content.replace(/user-scalable\\s*=\\s*no/g, 'user-scalable=yes');
+      if (updated.indexOf('maximum-scale') === -1) {
+        updated += (updated.length ? ',' : '') + 'maximum-scale=5';
       }
-      if (content.indexOf('maximum-scale') === -1) {
-        content += (content.length ? ',' : '') + 'maximum-scale=5';
+      if (updated !== content) {
+        meta.setAttribute('content', updated);
       }
-      meta.setAttribute('content', content);
     })();
     """,
     injectionTime: .atDocumentStart,
@@ -76,28 +73,35 @@ private let zoomScript = WKUserScript(
 private let playbackStatusScript = WKUserScript(
     source: """
     (function () {
-      function notify() {
-        var playing = false;
-        var videos = document.querySelectorAll('video');
-        for (var i = 0; i < videos.length; i++) {
-          var video = videos[i];
-          if (!video.paused && !video.ended && video.readyState > 2) {
-            playing = true;
-            break;
-          }
-        }
+      var lastState = null;
+      function post(playing) {
         try {
           window.webkit.messageHandlers.animeWebPlayback.postMessage(playing ? 'playing' : 'stopped');
         } catch (error) {}
       }
+      function isPlaying() {
+        var videos = document.querySelectorAll('video');
+        for (var i = 0; i < videos.length; i++) {
+          var video = videos[i];
+          if (!video.paused && !video.ended && video.readyState > 2) { return true; }
+        }
+        return false;
+      }
+      function notify() {
+        var playing = isPlaying();
+        if (playing === lastState) { return; }
+        lastState = playing;
+        post(playing);
+      }
       document.addEventListener('play', notify, true);
       document.addEventListener('pause', notify, true);
       document.addEventListener('ended', notify, true);
-      document.addEventListener('timeupdate', notify, true);
       window.addEventListener('pagehide', function () {
-        try { window.webkit.messageHandlers.animeWebPlayback.postMessage('stopped'); } catch (error) {}
+        lastState = false;
+        post(false);
       }, false);
       document.addEventListener('DOMContentLoaded', notify, false);
+      setInterval(notify, 2000);
     })();
     """,
     injectionTime: .atDocumentStart,
@@ -107,6 +111,7 @@ private let playbackStatusScript = WKUserScript(
 private let playbackPositionScript = WKUserScript(
     source: """
     (function () {
+      var lastReported = -1;
       function current() {
         var videos = document.querySelectorAll('video');
         for (var i = 0; i < videos.length; i++) {
@@ -114,30 +119,40 @@ private let playbackPositionScript = WKUserScript(
         }
         return videos.length ? videos[0] : null;
       }
-      function report() {
+      function report(force) {
         var video = current();
-        if (video && video.duration > 0 && isFinite(video.currentTime)) {
-          try {
-            window.webkit.messageHandlers.animeWebPosition.postMessage({
-              time: video.currentTime, href: window.location.href
-            });
-          } catch (error) {}
-        }
+        if (!video || !isFinite(video.duration) || video.duration <= 0) { return; }
+        var time = video.currentTime;
+        if (!isFinite(time) || time <= 0) { return; }
+        if (!force && Math.abs(time - lastReported) < 5) { return; }
+        lastReported = time;
+        try {
+          window.webkit.messageHandlers.animeWebPosition.postMessage({
+            time: time, href: window.location.href
+          });
+        } catch (error) {}
       }
-      document.addEventListener('timeupdate', report, true);
-      document.addEventListener('pause', report, true);
-      window.addEventListener('pagehide', report, false);
+      document.addEventListener('pause', function () { report(true); }, true);
+      window.addEventListener('pagehide', function () { report(true); }, false);
+      setInterval(function () { report(false); }, 5000);
       document.addEventListener('DOMContentLoaded', function () {
         try {
           var raw = sessionStorage.getItem('__animeWebPosition');
           if (!raw) { return; }
+          sessionStorage.removeItem('__animeWebPosition');
           var saved = JSON.parse(raw);
+          var target = saved && saved.time;
+          if (!isFinite(target) || target <= 5) { return; }
           var video = document.querySelector('video');
-          if (!video || !saved || saved.href !== window.location.href) { return; }
+          if (!video) { return; }
           var restore = function () {
-            if (video.readyState > 0 && isFinite(saved.time)) {
-              video.currentTime = Math.min(saved.time, video.duration || saved.time);
+            var duration = video.duration;
+            if (!isFinite(duration) || duration <= 0) {
+              video.currentTime = target;
+              return;
             }
+            if (duration < target) { return; }
+            video.currentTime = Math.min(target, duration - 1);
           };
           if (video.readyState > 0) { restore(); }
           else { video.addEventListener('loadedmetadata', restore, { once: true }); }
@@ -204,10 +219,11 @@ struct WebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {
         guard context.coordinator.version != tab.webViewVersion else { return }
         context.coordinator.invalidate()
-        webView.removeFromSuperview()
+        let container = webView.superview
         let replacement = makeWebView(context: context)
         replacement.frame = webView.frame
-        webView.superview?.insertSubview(replacement, aboveSubview: webView)
+        container?.insertSubview(replacement, aboveSubview: webView)
+        webView.removeFromSuperview()
     }
 
     private func makeWebView(context: Context) -> WKWebView {
@@ -228,6 +244,22 @@ struct WebView: UIViewRepresentable {
         contentController.addUserScript(playbackPositionScript)
         contentController.addUserScript(pictureInPictureScript)
 
+        // A posição salva precisa ser gravada no documentStart do próprio site;
+        // avaliar antes do load caía na origem "about:blank" e nunca era lida.
+        let pendingPosition = tab.pendingPlaybackPosition
+        if pendingPosition > 0 {
+            let source = """
+            (function () {
+              try {
+                sessionStorage.setItem('__animeWebPosition', JSON.stringify({ time: \(pendingPosition) }));
+              } catch (error) {}
+            })();
+            """
+            contentController.addUserScript(
+                WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            )
+        }
+
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.customUserAgent = browserState.userAgentMode.value ?? webView.customUserAgent
         webView.navigationDelegate = context.coordinator
@@ -240,19 +272,6 @@ struct WebView: UIViewRepresentable {
 
         tab.isLoading = true
         tab.estimatedProgress = 0
-        let position = tab.pendingPlaybackPosition
-        if position > 0 {
-            let script = """
-            (function () {
-              try {
-                sessionStorage.setItem('__animeWebPosition', JSON.stringify({
-                  time: \(position), href: '\(tab.retryURL.absoluteString)'
-                }));
-              } catch (error) {}
-            })();
-            """
-            webView.evaluateJavaScript(script) { _, _ in }
-        }
         webView.load(URLRequest(url: tab.retryURL))
 
         return webView
@@ -267,6 +286,7 @@ struct WebView: UIViewRepresentable {
         private var loadingObservation: NSKeyValueObservation?
         private var urlObservation: NSKeyValueObservation?
         private var scrollObservation: NSKeyValueObservation?
+        private var processTerminationReloads = 0
 
         init(tab: BrowserTab, browserState: BrowserState) {
             self.tab = tab
@@ -294,21 +314,36 @@ struct WebView: UIViewRepresentable {
 
         func observe(_ webView: WKWebView) {
             observedWebView = webView
+            // Todas as observações só publicam quando o valor realmente muda:
+            // publicar a cada frame (scroll, progresso) re-renderizava a tela
+            // inteira e travava a reprodução.
             progressObservation = webView.observe(\.estimatedProgress) { [weak self] webView, _ in
                 let progress = webView.estimatedProgress
-                DispatchQueue.main.async { self?.tab.estimatedProgress = progress }
+                DispatchQueue.main.async {
+                    guard let self, abs(self.tab.estimatedProgress - progress) > 0.01 else { return }
+                    self.tab.estimatedProgress = progress
+                }
             }
             loadingObservation = webView.observe(\.isLoading) { [weak self] webView, _ in
                 let loading = webView.isLoading
-                DispatchQueue.main.async { self?.tab.isLoading = loading }
+                DispatchQueue.main.async {
+                    guard let self, self.tab.isLoading != loading else { return }
+                    self.tab.isLoading = loading
+                }
             }
             urlObservation = webView.observe(\.url) { [weak self] webView, _ in
                 guard let url = webView.url else { return }
-                DispatchQueue.main.async { self?.tab.currentURL = url }
+                DispatchQueue.main.async {
+                    guard let self, self.tab.currentURL != url else { return }
+                    self.tab.currentURL = url
+                }
             }
             scrollObservation = webView.scrollView.observe(\.contentOffset, options: .initial) { [weak self] scrollView, _ in
                 let scrolled = scrollView.contentOffset.y > 160
-                DispatchQueue.main.async { self?.tab.isScrolled = scrolled }
+                DispatchQueue.main.async {
+                    guard let self, self.tab.isScrolled != scrolled else { return }
+                    self.tab.isScrolled = scrolled
+                }
             }
         }
 
@@ -329,6 +364,7 @@ struct WebView: UIViewRepresentable {
             guard message.name == "animeWebPlayback" else { return }
             let playing = message.body as? String == "playing"
             DispatchQueue.main.async {
+                guard self.tab.isPlaying != playing else { return }
                 self.tab.isPlaying = playing
                 NotificationCenter.default.post(name: .playbackStateChanged, object: nil)
             }
@@ -387,12 +423,28 @@ struct WebView: UIViewRepresentable {
             for navigationAction: WKNavigationAction,
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
-            guard let url = navigationAction.request.url,
-                  browserState.isAllowedHost(url) else {
+            guard let url = navigationAction.request.url else { return nil }
+
+            let scheme = url.scheme?.lowercased() ?? ""
+            // window.open('', '_blank') e afins: não há destino ainda, então
+            // nada a abrir (e nada a perguntar).
+            if scheme.isEmpty || scheme == "about" { return nil }
+            guard scheme == "http" || scheme == "https" else {
+                browserState.externalLink = url
+                return nil
+            }
+
+            // Só descarta o que é reconhecidamente anúncio. Vários sites de
+            // anime abrem o player em uma janela nova via window.open; barrar
+            // tudo fazia o episódio ficar carregando para sempre.
+            let blockingEnabled = browserState.shouldBlockAds(in: tab.currentURL)
+            if blockingEnabled,
+               AdBlocker.shared.isAdRequest(url) || AdBlocker.shared.isAdRedirect(navigationAction) {
                 browserState.recordBlock()
                 return nil
             }
-            browserState.newTab(with: url)
+
+            browserState.openPopupTab(with: url)
             return nil
         }
 
@@ -452,6 +504,20 @@ struct WebView: UIViewRepresentable {
             withError error: Error
         ) {
             fail(error, in: webView)
+        }
+
+        /// O iOS pode encerrar o processo de conteúdo do WebView por memória
+        /// durante a reprodução; sem tratamento a página fica travada em branco.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            tab.isPlaying = false
+            guard processTerminationReloads < 2 else {
+                tab.isLoading = false
+                tab.hasLoadedOnce = true
+                tab.loadError = "A página precisou ser recarregada. Toque em Tentar novamente."
+                return
+            }
+            processTerminationReloads += 1
+            webView.reload()
         }
     }
 }

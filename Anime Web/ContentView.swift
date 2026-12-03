@@ -105,6 +105,9 @@ final class BrowserState: ObservableObject {
     @Published var userAgentMode: UserAgentMode = .ios
     @Published var externalLink: URL?
 
+    private var playbackPositions: [String: Double] = [:]
+    private var lastPositionSave = Date.distantPast
+
     static let allowedHosts = [
         "animesonlinecc.to", "youtube.com", "youtu.be", "dailymotion.com", "vimeo.com"
     ]
@@ -241,7 +244,18 @@ final class BrowserState: ObservableObject {
             playbackPosition: playbackPosition
         )
         if let index = history.firstIndex(where: { $0.url == url }) {
-            history[index] = entry
+            // Reabrir a mesma página não pode apagar o minuto já salvo.
+            if playbackPosition > 0 {
+                history[index] = entry
+            } else {
+                history[index] = HistoryEntry(
+                    url: url,
+                    title: title,
+                    siteHost: host,
+                    date: entry.date,
+                    playbackPosition: history[index].playbackPosition
+                )
+            }
         } else {
             history.append(entry)
         }
@@ -249,9 +263,33 @@ final class BrowserState: ObservableObject {
     }
 
     func updatePlaybackPosition(_ seconds: Double, for url: URL) {
-        guard let index = history.firstIndex(where: { $0.url == url }) else { return }
-        history[index].playbackPosition = seconds
-        saveHistory()
+        playbackPositions[url.absoluteString] = seconds
+        guard Date().timeIntervalSince(lastPositionSave) >= 10 else { return }
+        lastPositionSave = Date()
+        mergePlaybackPositions()
+    }
+
+    /// Grava no histórico a posição mais recente recebida do player. O player
+    /// avisa a cada poucos segundos, então a escrita em disco é agrupada.
+    func flushPlaybackPositions() {
+        lastPositionSave = Date()
+        mergePlaybackPositions()
+    }
+
+    private func mergePlaybackPositions() {
+        guard !playbackPositions.isEmpty else { return }
+        var changed = false
+        for index in history.indices {
+            guard let seconds = playbackPositions[history[index].url.absoluteString] else { continue }
+            if abs(history[index].playbackPosition - seconds) >= 1 {
+                history[index].playbackPosition = seconds
+                changed = true
+            }
+        }
+        playbackPositions.removeAll()
+        if changed {
+            saveHistory()
+        }
     }
 
     func clearHistory() {
@@ -271,7 +309,7 @@ final class BrowserState: ObservableObject {
         }
         tab.currentURL = entry.url
         tab.retryURL = entry.url
-        tab.pendingPlaybackPosition = entry.playbackPosition
+        tab.pendingPlaybackPosition = playbackPositions[entry.url.absoluteString] ?? entry.playbackPosition
         tab.webView?.load(URLRequest(url: entry.url))
         showingHistory = false
     }
@@ -294,9 +332,11 @@ final class BrowserState: ObservableObject {
         saveSession()
     }
 
-    func newTab(with url: URL? = nil) {
+    func newTab(with url: URL? = nil, requestPictureInPicture: Bool = true) {
         let outgoing = activeTab
-        PictureInPictureController.request(in: outgoing.webView)
+        if requestPictureInPicture {
+            PictureInPictureController.request(in: outgoing.webView)
+        }
         let tab = BrowserTab(homeURL: homeURL)
         if let url {
             tab.retryURL = url
@@ -306,6 +346,21 @@ final class BrowserState: ObservableObject {
         activeTabID = tab.id
         showingTabs = false
         saveSession()
+    }
+
+    /// Janelas abertas pelo site (na prática, o player do episódio) viram uma
+    /// aba do app em vez de serem descartadas, mantendo a página de origem.
+    func openPopupTab(with url: URL) {
+        if let existing = tabs.first(where: { $0.currentURL == url || $0.retryURL == url }) {
+            activeTabID = existing.id
+            saveSession()
+            return
+        }
+        guard tabs.count < 12 else {
+            recordBlock()
+            return
+        }
+        newTab(with: url, requestPictureInPicture: false)
     }
 
     func duplicateTab(_ source: BrowserTab) {
@@ -410,6 +465,7 @@ struct ContentView: View {
     @StateObject private var state = BrowserState()
     @StateObject private var connectivity = ConnectivityMonitor()
     @ScaledMetric(relativeTo: .body) private var buttonSize: CGFloat = 36
+    @State private var idleTimerDisabled = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
 
@@ -426,7 +482,7 @@ struct ContentView: View {
 
             ZStack {
                 WebView(tab: state.activeTab, browserState: state)
-                    .id(state.activeTab.id)
+                    .id("\(state.activeTab.id.uuidString)-\(state.activeTab.webViewVersion)")
 
                 if let error = state.activeTab.loadError {
                     VStack(spacing: 12) {
@@ -544,6 +600,7 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
+                state.flushPlaybackPositions()
                 state.saveSession()
                 state.saveHistory()
                 PictureInPictureController.request(in: state.activeTab.webView)
@@ -562,12 +619,18 @@ struct ContentView: View {
             }
         }
         .onDisappear {
+            idleTimerDisabled = false
             UIApplication.shared.isIdleTimerDisabled = false
         }
     }
 
     private func updateIdleTimer() {
-        UIApplication.shared.isIdleTimerDisabled = state.activeTab.isPlaying
+        // `isIdleTimerDisabled` é reatribuído apenas quando o estado muda: a
+        // atribuição repetida tinha custo alto na thread principal.
+        let shouldDisable = state.activeTab.isPlaying
+        guard shouldDisable != idleTimerDisabled else { return }
+        idleTimerDisabled = shouldDisable
+        UIApplication.shared.isIdleTimerDisabled = shouldDisable
     }
 
     private var searchBar: some View {

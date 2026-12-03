@@ -21,7 +21,10 @@ final class AdBlocker {
         "amazon-adsystem.com", "adnxs.com", "adsrvr.org", "adexchange.com",
         "criteo.com", "taboola.com", "outbrain.com", "popads.net", "popunders.me",
         "propellerads.com", "exoclick.com", "juicyads.com", "adsterra.com",
-        "onclick.io", "adsco.re", "adfly.io"
+        "onclick.io", "adsco.re", "adfly.io", "popcash.net", "popmyads.com",
+        "hilltopads.net", "adcash.com", "mgid.com", "adskeeper.com",
+        "clickadu.com", "tsyndicate.com", "ad-maven.com", "poptm.com",
+        "revcontent.com", "trafficjunky.com", "zedo.com", "adpushup.com"
     ]
 
     private static let selectors = [
@@ -32,10 +35,21 @@ final class AdBlocker {
         ".google-ad", ".popup-overlay", ".sponsor-banner"
     ]
 
+    /// Seletores aplicados em todos os sites: apenas camadas e blocos que são
+    /// anúncio na prática. Servem para destravar a página quando um banner
+    /// invisível fica por cima do player e come os toques.
+    private static let overlaySelectors = [
+        ".popup-overlay", "#popup", "#popunder", "#ad-overlay", ".ad-overlay",
+        ".adsbygoogle", "#adsbygoogle", "ins.adsbygoogle", ".adsbygoogle-noablate",
+        "#ad-container", ".ad-container", "#ad-wrapper", ".ad-wrapper",
+        ".adbox", ".adslot", ".sponsor-banner", ".google-ad"
+    ]
+
     private let rulesJSON: String = {
         let domainPatterns = AdBlocker.adDomains.map { NSRegularExpression.escapedPattern(for: $0) }
         let accessAllowlist = ["animesonlinecc.to", "youtube.com", "youtu.be", "dailymotion.com", "vimeo.com"]
         let escapedSelectors = AdBlocker.selectors.map { $0.replacingOccurrences(of: "\"", with: "\\\"") }
+        let escapedOverlays = AdBlocker.overlaySelectors.map { $0.replacingOccurrences(of: "\"", with: "\\\"") }
         let domainGroup = "(\(domainPatterns.joined(separator: "|")))"
         return """
         [
@@ -46,6 +60,10 @@ final class AdBlocker {
           {
             "trigger": { "url-filter": ".*", "if-domain": \(jsonArray(accessAllowlist)) },
             "action": { "type": "css-display-none", "selector": "\(escapedSelectors.joined(separator: ", "))" }
+          },
+          {
+            "trigger": { "url-filter": ".*" },
+            "action": { "type": "css-display-none", "selector": "\(escapedOverlays.joined(separator: ", "))" }
           }
         ]
         """
@@ -100,6 +118,20 @@ final class AdBlocker {
             return
         }
 
+        compile { [weak configuration] rules in
+            configuration?.userContentController.add(rules)
+        }
+    }
+
+    /// Compila as regras no início do app. Instalar depois que o WKWebView já
+    /// existe não afeta a página em carregamento, então a primeira página
+    /// ficava sem bloqueio.
+    func prepare() {
+        guard compiledRules == nil else { return }
+        compile { _ in }
+    }
+
+    private func compile(completion: @escaping (WKContentRuleList) -> Void) {
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "AnimeWebLocalAdRules",
             encodedContentRuleList: rulesJSON
@@ -107,7 +139,7 @@ final class AdBlocker {
             guard let rules else { return }
             DispatchQueue.main.async {
                 self?.compiledRules = rules
-                configuration.userContentController.add(rules)
+                completion(rules)
             }
         }
     }
