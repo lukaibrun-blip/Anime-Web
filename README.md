@@ -28,6 +28,7 @@ Este projeto **não** copia catálogo, não raspa sites, não extrai URLs de ví
 - Mantém cookies e sessão entre aberturas usando o armazenamento padrão do `WKWebView`.
 - Permite navegação, iframes/embeds dos players e reprodução de vídeo em tela cheia.
 - Bloqueia, em melhor esforço, pop-ups, janelas `window.open`/`target="_blank"` e alguns redirecionamentos publicitários, além de aplicar regras locais `WKContentRuleList` para domínios de anúncios e seletores de espaços publicitários.
+- Janelas e navegações para páginas de aposta ou promoção (reconhecidas por marcadores no endereço, como `bet-` ou `77mg-`) são descartadas em vez de abrirem uma aba; o bloqueio é em melhor esforço e só vale com o bloqueio de anúncios ligado (por site, em **Ajustes → Sites**).
 
 ## Como gerar o IPA no GitHub
 

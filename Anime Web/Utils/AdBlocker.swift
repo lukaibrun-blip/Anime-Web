@@ -150,6 +150,19 @@ final class AdBlocker {
         return Self.adDomains.contains(where: { host == $0 || host.hasSuffix(".\($0)") })
     }
 
+    /// Janelas abertas pelos sites e redirecionamentos que são anúncio,
+    /// aposta ou promoção. Os sites de anime usam pop-up para o player, então
+    /// a barra aqui mira só o que é reconhecidamente indesejado — em melhor
+    /// esforço, e sem tocar em navegação legítima.
+    func isBlockedPopup(_ url: URL) -> Bool {
+        if isAdRequest(url) { return true }
+        guard let host = url.host?.lowercased(), !host.isEmpty else { return false }
+        let labels = host.split(separator: ".").map(String.init)
+        return labels.contains { label in
+            Self.popupBlockMarkers.contains { label == $0 || label.hasPrefix($0) }
+        }
+    }
+
     func isAdRedirect(_ navigationAction: WKNavigationAction) -> Bool {
         guard let url = navigationAction.request.url else { return false }
         guard navigationAction.targetFrame == nil || navigationAction.targetFrame?.isMainFrame == true else {
@@ -162,6 +175,15 @@ final class AdBlocker {
 
     private static let adPathMarkers = [
         "/ads/", "/advert", "/popunder", "/popup_ad", "=ad&", "&ad="
+    ]
+
+    /// Marcadores de host de páginas de anúncio/aposta/promoção, comparados por
+    /// rótulo (ex.: "bet"-algo, "77mg"-algo) para evitar falso positivo em
+    /// hospedeiros legítimos.
+    private static let popupBlockMarkers = [
+        "77mg", "bet", "apk", "promo", "bonus", "casino", "cassino",
+        "poker", "slot", "bingo", "aposta", "brabet", "brgame",
+        "esportiva", "blaze", "luck", "fortuna"
     ]
 
     private static func jsonArray(_ values: [String]) -> String {

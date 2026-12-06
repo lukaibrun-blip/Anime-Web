@@ -97,7 +97,9 @@ final class BrowserState: ObservableObject {
     @Published var history: [HistoryEntry] = {
         guard let data = UserDefaults.standard.data(forKey: BrowserState.historyKey),
               let saved = try? JSONDecoder().decode([HistoryEntry].self, from: data) else { return [] }
-        return saved
+        // Descarta páginas de anúncio e aposta que tenham ficado registradas
+        // antes desta regra.
+        return saved.filter { !AdBlocker.shared.isBlockedPopup($0.url) }
     }()
     @Published var blockedCount = 0
     @Published var isJavaScriptEnabled = true
@@ -119,6 +121,8 @@ final class BrowserState: ObservableObject {
         }
         let restored = saved.tabs.compactMap { item -> BrowserTab? in
             guard let url = URL(string: item.url), url.host != nil else { return nil }
+            // Abas de anúncio/aposta salvas antes da regra não voltam mais.
+            if AdBlocker.shared.isBlockedPopup(url) { return nil }
             let tab = BrowserTab(homeURL: url)
             tab.currentURL = url
             tab.retryURL = url
@@ -235,6 +239,7 @@ final class BrowserState: ObservableObject {
     }
 
     func recordHistory(url: URL, title: String, playbackPosition: Double = 0) {
+        guard !AdBlocker.shared.isBlockedPopup(url) else { return }
         let host = url.host?.lowercased() ?? "site"
         let entry = HistoryEntry(
             url: url,

@@ -376,6 +376,17 @@ struct WebView: UIViewRepresentable {
             decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
         ) {
             let blockingEnabled = browserState.shouldBlockAds(in: tab.currentURL)
+
+            // Navegações para página de anúncio, aposta ou promoção são
+            // canceladas no lugar de tomarem a aba do usuário.
+            if blockingEnabled,
+               let url = navigationAction.request.url,
+               AdBlocker.shared.isBlockedPopup(url) {
+                browserState.recordBlock()
+                decisionHandler(.cancel)
+                return
+            }
+
             if navigationAction.navigationType == .other,
                blockingEnabled,
                let url = navigationAction.request.url,
@@ -434,12 +445,11 @@ struct WebView: UIViewRepresentable {
                 return nil
             }
 
-            // Só descarta o que é reconhecidamente anúncio. Vários sites de
-            // anime abrem o player em uma janela nova via window.open; barrar
-            // tudo fazia o episódio ficar carregando para sempre.
+            // Só descarta o que é reconhecidamente indesejado: anúncio, aposta
+            // ou promoção. Vários sites de anime abrem o player em uma janela
+            // nova via window.open, e essas abrem normalmente.
             let blockingEnabled = browserState.shouldBlockAds(in: tab.currentURL)
-            if blockingEnabled,
-               AdBlocker.shared.isAdRequest(url) || AdBlocker.shared.isAdRedirect(navigationAction) {
+            if blockingEnabled, AdBlocker.shared.isBlockedPopup(url) {
                 browserState.recordBlock()
                 return nil
             }
