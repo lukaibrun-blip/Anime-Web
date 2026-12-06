@@ -337,7 +337,7 @@ final class BrowserState: ObservableObject {
         saveSession()
     }
 
-    func newTab(with url: URL? = nil, requestPictureInPicture: Bool = true) {
+    func newTab(with url: URL? = nil, requestPictureInPicture: Bool = true, activate: Bool = true) {
         let outgoing = activeTab
         if requestPictureInPicture {
             PictureInPictureController.request(in: outgoing.webView)
@@ -348,16 +348,22 @@ final class BrowserState: ObservableObject {
             tab.currentURL = url
         }
         tabs.append(tab)
-        activeTabID = tab.id
+        if activate {
+            activeTabID = tab.id
+        }
         showingTabs = false
         saveSession()
     }
 
-    /// Janelas abertas pelo site (na prática, o player do episódio) viram uma
-    /// aba do app em vez de serem descartadas, mantendo a página de origem.
-    func openPopupTab(with url: URL) {
+    /// Janelas abertas pelo site viram uma aba do app em vez de serem
+    /// descartadas. As do próprio site (o player do episódio) vêm para a
+    /// frente; de outros hosts abrem em segundo plano, para não tomarem a
+    /// tela da página que está sendo assistida.
+    func openPopupTab(with url: URL, activate: Bool) {
         if let existing = tabs.first(where: { $0.currentURL == url || $0.retryURL == url }) {
-            activeTabID = existing.id
+            if activate {
+                activeTabID = existing.id
+            }
             saveSession()
             return
         }
@@ -365,7 +371,7 @@ final class BrowserState: ObservableObject {
             recordBlock()
             return
         }
-        newTab(with: url, requestPictureInPicture: false)
+        newTab(with: url, requestPictureInPicture: false, activate: activate)
     }
 
     func duplicateTab(_ source: BrowserTab) {

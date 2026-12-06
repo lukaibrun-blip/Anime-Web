@@ -18,13 +18,19 @@ final class AdBlocker {
     private static let adDomains = [
         "adservice.google.com", "doubleclick.net", "googlesyndication.com",
         "googleadservices.com", "google-analytics.com", "googletagmanager.com",
-        "amazon-adsystem.com", "adnxs.com", "adsrvr.org", "adexchange.com",
-        "criteo.com", "taboola.com", "outbrain.com", "popads.net", "popunders.me",
-        "propellerads.com", "exoclick.com", "juicyads.com", "adsterra.com",
-        "onclick.io", "adsco.re", "adfly.io", "popcash.net", "popmyads.com",
+        "googletagservices.com", "amazon-adsystem.com", "adnxs.com",
+        "adsrvr.org", "adexchange.com", "criteo.com", "taboola.com",
+        "outbrain.com", "popads.net", "popunders.me", "propellerads.com",
+        "exoclick.com", "juicyads.com", "adsterra.com", "onclick.io",
+        "adsco.re", "adfly.io", "popcash.net", "popmyads.com",
         "hilltopads.net", "adcash.com", "mgid.com", "adskeeper.com",
         "clickadu.com", "tsyndicate.com", "ad-maven.com", "poptm.com",
-        "revcontent.com", "trafficjunky.com", "zedo.com", "adpushup.com"
+        "revcontent.com", "trafficjunky.com", "zedo.com", "adpushup.com",
+        "profitableratecpm.com", "highperformanceformat.com", "pemsrv.com",
+        "adnium.com", "trafficstars.com", "richads.com", "push.house",
+        "adform.net", "smartadserver.com", "pubmatic.com", "openx.net",
+        "rubiconproject.com", "casalemedia.com", "teads.tv", "adroll.com",
+        "analytics.tiktok.com", "business-api.tiktok.com", "ads.tiktok.com"
     ]
 
     private static let selectors = [
@@ -55,6 +61,10 @@ final class AdBlocker {
         [
           {
             "trigger": { "url-filter": "^https?://[^/]*\(domainGroup)(?:/|:|$)", "url-filter-is-case-sensitive": false },
+            "action": { "type": "block" }
+          },
+          {
+            "trigger": { "url-filter": "[-_/](300x250|336x280|728x90|300x600|320x50|468x60|160x600|970x250|320x100)[-_.]" },
             "action": { "type": "block" }
           },
           {
@@ -183,7 +193,7 @@ final class AdBlocker {
     private static let popupBlockMarkers = [
         "77mg", "bet", "apk", "promo", "bonus", "casino", "cassino",
         "poker", "slot", "bingo", "aposta", "brabet", "brgame",
-        "esportiva", "blaze", "luck", "fortuna"
+        "esportiva", "blaze", "luck", "fortuna", "tiktok", "shopee", "shope"
     ]
 
     private static func jsonArray(_ values: [String]) -> String {
