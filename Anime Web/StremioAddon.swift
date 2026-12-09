@@ -3,6 +3,7 @@
 //  Anime Web
 //
 
+import Combine
 import Foundation
 
 // MARK: - Modelos do protocolo de addons
@@ -411,17 +412,15 @@ final class AddonStore: ObservableObject {
         }
     }
 
-    @MainActor
     func add(_ input: String) async throws {
         let install = try await AddonClient.loadManifest(from: input)
-        if installs.contains(where: { $0.url == install.url }) {
-            return
+        DispatchQueue.main.async {
+            guard !self.installs.contains(where: { $0.url == install.url }) else { return }
+            self.installs.append(install)
+            self.save()
         }
-        installs.append(install)
-        save()
     }
 
-    @MainActor
     func remove(at offsets: IndexSet) {
         installs.remove(atOffsets: offsets)
         save()
