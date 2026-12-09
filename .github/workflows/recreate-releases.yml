@@ -1,0 +1,183 @@
+name: Recreate Releases
+
+# Apaga os releases já publicados e os refaz, do mais antigo para o mais
+# recente, compilando o código da própria versão e escrevendo as notas a
+# partir do CHANGELOG.md. Roda só quando disparado à mão.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rebuild:
+    runs-on: xcode-27
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+
+      - name: Recreate releases oldest to newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+
+          # O registro de alterações vem do commit atual do workflow, não do
+          # commit de cada versão.
+          cp "$GITHUB_WORKSPACE/CHANGELOG.md" "$RUNNER_TEMP/CHANGELOG.md"
+          mkdir -p "$RUNNER_TEMP/ipas"
+
+          TAGS=(v1.0-b7 v1.0-b8 v1.0-b9 v1.1)
+          SHAS=(d8a1998 ba43f18 293ca4c fc6c08c)
+          TOTAL="${#TAGS[@]}"
+          FAILED=""
+
+          for i in "${!TAGS[@]}"; do
+            TAG="${TAGS[$i]}"
+            SHA="${SHAS[$i]}"
+            VERSION="${TAG#v}"
+            TITLE="Anime Web ${VERSION}"
+            IPA_NAME="AnimeWeb-${VERSION}.ipa"
+            DD="$RUNNER_TEMP/DerivedData-$VERSION"
+            STAGE="$RUNNER_TEMP/ipa-stage-$VERSION"
+            APP="$DD/Build/Products/Release-iphoneos/Anime Web.app"
+            NOTES="$RUNNER_TEMP/notes-$VERSION.md"
+
+            echo "=================================================="
+            echo "Recriando $TAG — commit $SHA"
+            echo "=================================================="
+
+            if ! git checkout --detach "$SHA"; then
+              FAILED="$FAILED $TAG"
+              continue
+            fi
+
+            # A versão e o build vão para o IPA desta versão.
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" \
+              "Anime Web/Info.plist" >/dev/null 2>&1 || true
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" \
+              "Anime Web/Info.plist" >/dev/null 2>&1 || true
+
+            if ! xcodebuild \
+              -project "Anime Web.xcodeproj" \
+              -scheme "Anime Web" \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination "generic/platform=iOS" \
+              -derivedDataPath "$DD" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY= \
+              build; then
+              echo "::error::Falha no build de $TAG"
+              git checkout -- . 2>/dev/null || true
+              FAILED="$FAILED $TAG"
+              continue
+            fi
+
+            if [ ! -d "$APP" ]; then
+              echo "::error::App bundle não encontrado para $TAG"
+              FAILED="$FAILED $TAG"
+              continue
+            fi
+
+            rm -rf "$STAGE"
+            mkdir -p "$STAGE/Payload"
+            ditto "$APP" "$STAGE/Payload/Anime Web.app"
+            /usr/libexec/PlistBuddy -c "Add :itemName string Anime Web" \
+              -c "Add :bundleIdentifier string com.organizationName.Anime-Web" \
+              -c "Add :bundleVersion string $VERSION" \
+              "$STAGE/iTunesMetadata.plist"
+            (cd "$STAGE" && zip -qry -X "$GITHUB_WORKSPACE/$IPA_NAME" Payload iTunesMetadata.plist)
+            rm -rf "$STAGE"
+
+            # Notas: seção desta versão no CHANGELOG.md.
+            SECTION="$(awk -v s="## ${TAG}" '
+              $0 == s { on = 1; next }
+              /^## / { on = 0 }
+              on { print }
+            ' "$RUNNER_TEMP/CHANGELOG.md" 2>/dev/null || true)"
+
+            {
+              echo "IPA ad hoc **sem assinatura**, gerado automaticamente pelo workflow Build IPA."
+              echo ""
+              echo "- Versão: ${VERSION}"
+              echo "- Commit: $(git rev-parse --short HEAD) — $(git log -1 --pretty=%s)"
+              echo ""
+              echo "## O que mudou"
+              echo ""
+              if [ -n "$SECTION" ]; then
+                printf '%s\n' "$SECTION"
+              else
+                echo "Registro completo das mudanças em CHANGELOG.md do repositório."
+              fi
+              echo ""
+              echo "## Como instalar"
+              echo ""
+              echo "1. Baixe o \`${IPA_NAME}\` abaixo."
+              echo "2. Assine com seu Apple ID usando AltStore, Sideloadly ou similar."
+              echo "3. Instale no iPhone e abra o app."
+              echo ""
+              echo "Assinatura gratuita expira em cerca de 7 dias e precisa ser renovada pela ferramenta."
+              echo ""
+              echo "## Limitações"
+              echo ""
+              echo "- É apenas um navegador: o conteúdo vem dos sites e dos players de terceiros."
+              echo "- O bloqueio de anúncios é em melhor esforço; anúncios dentro de players de terceiros podem continuar."
+              echo "- Sites e players podem ficar indisponíveis a qualquer momento."
+            } > "$NOTES"
+
+            # Apaga o release antigo (com a tag) antes de refazer.
+            gh release delete "$TAG" --yes --cleanup-tag \
+              --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || true
+            git push origin ":refs/tags/$TAG" >/dev/null 2>&1 || true
+
+            # A versão mais recente fica marcada como Latest.
+            LATEST_FLAG=""
+            if [ "$((i + 1))" -eq "$TOTAL" ]; then
+              LATEST_FLAG="--latest"
+            fi
+
+            if gh release create "$TAG" "$IPA_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$SHA" \
+              --title "$TITLE" \
+              --notes-file "$NOTES" \
+              $LATEST_FLAG; then
+              cp "$GITHUB_WORKSPACE/$IPA_NAME" "$RUNNER_TEMP/ipas/"
+              echo "Release $TAG recriado."
+            else
+              echo "::error::Falha ao recriar o release $TAG"
+              FAILED="$FAILED $TAG"
+            fi
+          done
+
+          # O rótulo "Latest" volta para a versão mais nova que existe, porque
+          # a recriação da mais antiga teria acabado de sobrescrevê-lo.
+          NEWEST="$(gh release list --repo "$GITHUB_REPOSITORY" --json tagName --limit 100 \
+            --jq '.[].tagName' | sed 's/^v//' | sort -V | tail -n 1)"
+          if [ -n "$NEWEST" ]; then
+            gh release edit "v$NEWEST" --latest --repo "$GITHUB_REPOSITORY" || true
+          fi
+
+          if [ -n "$FAILED" ]; then
+            echo "::error::Releases com falha:$FAILED"
+            exit 1
+          fi
+
+          echo "Todos os releases foram recriados, do mais antigo ao mais recente."
+
+      - name: Upload rebuilt IPAs
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnimeWeb-releases-rebuilt
+          path: ${{ runner.temp }}/ipas/*.ipa
+          if-no-files-found: error
