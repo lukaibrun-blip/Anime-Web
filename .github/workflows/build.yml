@@ -127,30 +127,56 @@ jobs:
           SHORT_SHA=$(git rev-parse --short HEAD)
           SUBJECT=$(git log -1 --pretty=%s)
 
-          cat > "$RUNNER_TEMP/notes.md" <<EOF
-          IPA ad hoc **sem assinatura**, gerado automaticamente pelo workflow Build IPA.
+          # Pega do CHANGELOG.md a seção desta versão (do "## vX.Y" até o
+          # próximo "## "), para o release nascer com as mudanças escritas.
+          SECTION="$(awk -v s="## ${TAG}" '
+            $0 == s { on = 1; next }
+            /^## / { on = 0 }
+            on { print }
+          ' CHANGELOG.md 2>/dev/null || true)"
 
-          - Versão: ${APP_VERSION}
-          - Build: ${GITHUB_RUN_NUMBER}
-          - Commit: ${SHORT_SHA} — ${SUBJECT}
-
-          ## Como instalar
-
-          1. Baixe o \`${IPA_NAME}\` abaixo.
-          2. Assine com seu Apple ID usando AltStore, Sideloadly ou similar.
-          3. Instale no iPhone e abra o app.
-
-          Assinatura gratuita expira em cerca de 7 dias e precisa ser renovada pela ferramenta.
-
-          ## Limitações
-
-          - É apenas um navegador: o conteúdo vem dos sites e dos players de terceiros.
-          - O bloqueio de anúncios é em melhor esforço; anúncios dentro de players de terceiros podem continuar.
-          - Sites e players podem ficar indisponíveis a qualquer momento.
-          EOF
+          {
+            echo "IPA ad hoc **sem assinatura**, gerado automaticamente pelo workflow Build IPA."
+            echo ""
+            echo "- Versão: ${APP_VERSION}"
+            echo "- Build: ${GITHUB_RUN_NUMBER}"
+            echo "- Commit: ${SHORT_SHA} — ${SUBJECT}"
+            echo ""
+            echo "## O que mudou"
+            echo ""
+            if [ -n "$SECTION" ]; then
+              printf '%s\n' "$SECTION"
+            else
+              echo "Registro completo das mudanças em CHANGELOG.md do repositório."
+            fi
+            echo ""
+            echo "## Como instalar"
+            echo ""
+            echo "1. Baixe o \`${IPA_NAME}\` abaixo."
+            echo "2. Assine com seu Apple ID usando AltStore, Sideloadly ou similar."
+            echo "3. Instale no iPhone e abra o app."
+            echo ""
+            echo "Assinatura gratuita expira em cerca de 7 dias e precisa ser renovada pela ferramenta."
+            echo ""
+            echo "## Limitações"
+            echo ""
+            echo "- É apenas um navegador: o conteúdo vem dos sites e dos players de terceiros."
+            echo "- O bloqueio de anúncios é em melhor esforço; anúncios dentro de players de terceiros podem continuar."
+            echo "- Sites e players podem ficar indisponíveis a qualquer momento."
+          } > "$RUNNER_TEMP/notes.md"
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Release já existe (reexecução de uma versão antiga): limpa assets
+            # antigos, substitui o IPA e reescreve as notas.
+            for OLD in $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+                --json assets --jq '.assets[].name'); do
+              if [ "$OLD" != "$IPA_NAME" ]; then
+                gh release delete-asset "$TAG" "$OLD" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || true
+              fi
+            done
             gh release upload "$TAG" "$IPA_NAME" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --title "$TITLE" --notes-file "$RUNNER_TEMP/notes.md" \
+              --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$TAG" "$IPA_NAME" \
               --repo "$GITHUB_REPOSITORY" \

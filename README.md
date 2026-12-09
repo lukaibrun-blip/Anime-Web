@@ -30,25 +30,9 @@ Este projeto **não** copia catálogo, não raspa sites, não extrai URLs de ví
 - Bloqueia, em melhor esforço, pop-ups, janelas `window.open`/`target="_blank"` e alguns redirecionamentos publicitários, além de aplicar regras locais `WKContentRuleList` para domínios de anúncios e seletores de espaços publicitários.
 - Janelas abertas pelo **próprio site** (o player do episódio) ou por um site cadastrado em **Ajustes → Sites** abrem em uma aba. Qualquer outro endereço é fechado na hora, sem virar aba: anúncio, aposta, loja ou desconhecido. Tudo em melhor esforço, e só com o bloqueio de anúncios ligado (por site, em **Ajustes → Sites**).
 
-## Como gerar o IPA no GitHub
+## Registro de alterações
 
-O repositório tem um workflow em `.github/workflows/build.yml` que compila o app sem assinatura, publica o IPA como artifact e cria um **Release** com o IPA anexado. Ele roda automaticamente a cada `push` e também pode ser disparado manualmente:
-
-1. No GitHub, abra a aba **Actions** do repositório.
-2. Selecione o workflow **Build IPA** na lista à esquerda.
-3. Clique em **Run workflow** e escolha o branch.
-4. Opcionalmente preencha:
-   - **version**: força a versão do release (ex.: `2.0`). Vazio gera a próxima automaticamente.
-   - **source_ref**: commit, tag ou branch a compilar (ex.: `a527420`). Serve para **republicar uma versão antiga** como release.
-5. Confirme em **Run workflow**.
-
-O runner usa macOS com Xcode 27 e não precisa de certificado: o IPA sai sem assinatura.
-
-## Numeração das versões
-
-O workflow numera os releases sozinho: a primeira entrega foi **v1.0** e cada build publicado sobe um nível — **v1.1**, **v1.2**, e assim por diante; depois de **v1.9** vem **v2.0**. Para pular direto para uma versão específica, rode o workflow com o campo **version** preenchido.
-
-A versão também é gravada dentro do app, então **Ajustes → Sobre** mostra a mesma versão do release instalado.
+Todas as mudanças, versão por versão, estão em [CHANGELOG.md](CHANGELOG.md) — e as notas de cada release do GitHub são geradas a partir dele, então cada versão da aba **Releases** traz o que mudou.
 
 ## Como baixar o IPA
 
