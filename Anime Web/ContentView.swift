@@ -92,6 +92,7 @@ final class BrowserState: ObservableObject {
     @Published var showingSettings = false
     @Published var showingTabs = false
     @Published var showingHistory = false
+    @Published var showingAddons = false
     @Published var isSearchBarVisible = false
     @Published var searchText = ""
     @Published var history: [HistoryEntry] = {
@@ -470,6 +471,7 @@ final class BrowserState: ObservableObject {
 struct ContentView: View {
     @StateObject private var state = BrowserState()
     @StateObject private var connectivity = ConnectivityMonitor()
+    @StateObject private var addons = AddonStore()
     @ScaledMetric(relativeTo: .body) private var buttonSize: CGFloat = 36
     @State private var idleTimerDisabled = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -602,6 +604,9 @@ struct ContentView: View {
         .sheet(isPresented: $state.showingHistory) {
             HistorySheet(state: state)
                 .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $state.showingAddons) {
+            AddonsView(store: addons)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: scenePhase) { _, phase in
@@ -779,6 +784,12 @@ struct ContentView: View {
                     state.showingHistory = true
                 } label: {
                     Label("Histórico", systemImage: "clock.arrow.circlepath")
+                }
+
+                Button {
+                    state.showingAddons = true
+                } label: {
+                    Label("Addons", systemImage: "puzzlepiece.extension")
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")

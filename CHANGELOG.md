@@ -3,6 +3,18 @@
 Todas as mudanças do app, da mais recente para a mais antiga. As notas de cada
 release do GitHub (aba **Releases**) são geradas a partir deste arquivo.
 
+## v1.4 — 09/12/2026
+
+- **Addons do Stremio:** nova tela em **Mais → Addons**. Cole o endereço do
+  `manifest.json` de um addon e o app lê o manifest, lista os catálogos, abre os
+  metadados, os episódios e as fontes daquele addon.
+- **Player nativo** (AVPlayer) para fontes com link direto HTTP/HLS, com
+  Picture-in-Picture. É o mesmo motor de vídeo do iOS, então MP4 e HLS tocam;
+  MKV costuma não tocar.
+- Fontes por **torrent** (`infoHash`), NZB e conteúdo com DRM **não são
+  suportadas**: o app mostra o motivo em vez de tentar.
+- Addons salvos no aparelho, com remoção por deslize.
+
 ## v1.1 — 09/12/2026
 
 - **Pop-ups mais rigorosos:** só o próprio site (ou um site cadastrado em

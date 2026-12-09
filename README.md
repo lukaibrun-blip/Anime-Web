@@ -30,6 +30,18 @@ Este projeto **não** copia catálogo, não raspa sites, não extrai URLs de ví
 - Bloqueia, em melhor esforço, pop-ups, janelas `window.open`/`target="_blank"` e alguns redirecionamentos publicitários, além de aplicar regras locais `WKContentRuleList` para domínios de anúncios e seletores de espaços publicitários.
 - Janelas abertas pelo **próprio site** (o player do episódio) ou por um site cadastrado em **Ajustes → Sites** abrem em uma aba. Qualquer outro endereço é fechado na hora, sem virar aba: anúncio, aposta, loja ou desconhecido. Tudo em melhor esforço, e só com o bloqueio de anúncios ligado (por site, em **Ajustes → Sites**).
 
+## Addons (estilo Stremio)
+
+Em **Mais → Addons**, toque em **+** e cole o endereço do `manifest.json` de um
+addon. O app lê o manifest e mostra os catálogos, os itens, os episódios e a
+lista de fontes daquele addon.
+
+- O player é o nativo do iOS (AVPlayer): toca link direto HTTP/HLS (MP4, HLS).
+- **Torrent (`infoHash`), NZB e conteúdo com DRM não são suportados** — a lista
+  mostra a fonte e explica o motivo ao tocar, sem tentar reproduzir.
+- MKV normalmente não toca, porque o AVPlayer não abre esse formato.
+- Os addons ficam salvos no aparelho; deslize para remover.
+
 ## Registro de alterações
 
 Todas as mudanças, versão por versão, estão em [CHANGELOG.md](CHANGELOG.md) — e as notas de cada release do GitHub são geradas a partir dele, então cada versão da aba **Releases** traz o que mudou.
