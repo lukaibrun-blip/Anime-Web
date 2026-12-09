@@ -28,7 +28,7 @@ Este projeto **não** copia catálogo, não raspa sites, não extrai URLs de ví
 - Mantém cookies e sessão entre aberturas usando o armazenamento padrão do `WKWebView`.
 - Permite navegação, iframes/embeds dos players e reprodução de vídeo em tela cheia.
 - Bloqueia, em melhor esforço, pop-ups, janelas `window.open`/`target="_blank"` e alguns redirecionamentos publicitários, além de aplicar regras locais `WKContentRuleList` para domínios de anúncios e seletores de espaços publicitários.
-- Janelas abertas pelo próprio site (o player do episódio) abrem em uma aba e vêm para a frente. Janelas de outros endereços abrem em **segundo plano**, sem tomar a tela da página que está sendo assistida. Janelas e navegações reconhecidamente de anúncio, aposta ou loja (marcadores no endereço, como `bet-`, `77mg-`, `tiktok-`, `shopee-`, e domínios de redes de anúncio) são descartadas. Tudo em melhor esforço, e só com o bloqueio de anúncios ligado (por site, em **Ajustes → Sites**).
+- Janelas abertas pelo **próprio site** (o player do episódio) ou por um site cadastrado em **Ajustes → Sites** abrem em uma aba. Qualquer outro endereço é fechado na hora, sem virar aba: anúncio, aposta, loja ou desconhecido. Tudo em melhor esforço, e só com o bloqueio de anúncios ligado (por site, em **Ajustes → Sites**).
 
 ## Como gerar o IPA no GitHub
 
@@ -38,19 +38,25 @@ O repositório tem um workflow em `.github/workflows/build.yml` que compila o ap
 2. Selecione o workflow **Build IPA** na lista à esquerda.
 3. Clique em **Run workflow** e escolha o branch.
 4. Opcionalmente preencha:
-   - **version**: força a versão do release (ex.: `0.9.0`). Vazio usa a versão do projeto.
+   - **version**: força a versão do release (ex.: `2.0`). Vazio gera a próxima automaticamente.
    - **source_ref**: commit, tag ou branch a compilar (ex.: `a527420`). Serve para **republicar uma versão antiga** como release.
 5. Confirme em **Run workflow**.
 
 O runner usa macOS com Xcode 27 e não precisa de certificado: o IPA sai sem assinatura.
 
+## Numeração das versões
+
+O workflow numera os releases sozinho: a primeira entrega foi **v1.0** e cada build publicado sobe um nível — **v1.1**, **v1.2**, e assim por diante; depois de **v1.9** vem **v2.0**. Para pular direto para uma versão específica, rode o workflow com o campo **version** preenchido.
+
+A versão também é gravada dentro do app, então **Ajustes → Sobre** mostra a mesma versão do release instalado.
+
 ## Como baixar o IPA
 
-Cada build vira um release próprio, com tag `v<versão>-b<build>`, do mais antigo ao mais recente:
+Cada build vira um release próprio, com a versão no nome:
 
 1. No repositório, abra a aba **Releases** (ou **Código → Releases**, no menu da direita).
-2. Escolha a versão desejada.
-3. Baixe o arquivo `AnimeWeb-<versão>-adhoc.ipa` em **Assets**.
+2. Escolha a versão desejada (v1.1, v1.2, … v2.0).
+3. Baixe o arquivo `AnimeWeb-<versão>.ipa` em **Assets**.
 
 Se preferir pelo run: aba **Actions** → o run → **Artifacts** → **AnimeWeb-adhoc** (um `.zip` com o IPA dentro, disponível por 30 dias).
 
@@ -62,7 +68,7 @@ Use uma ferramenta de sideload com uma conta Apple ID, por exemplo **AltStore** 
 
 1. Instale a ferramenta no computador conforme as instruções oficiais dela e entre com seu Apple ID.
 2. Conecte o iPhone ao computador e confie neste dispositivo quando solicitado.
-3. Selecione o arquivo `AnimeWeb-adhoc.ipa` na ferramenta.
+3. Selecione o arquivo `AnimeWeb-<versão>.ipa` na ferramenta.
 4. Assine o app com seu Apple ID e instale no dispositivo.
 5. No iPhone, abra o app. Se a assinatura for de developimento gratuito, ela expira após cerca de 7 dias e precisa ser renovada pela ferramenta.
 

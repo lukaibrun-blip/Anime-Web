@@ -454,15 +454,18 @@ struct WebView: UIViewRepresentable {
                 return nil
             }
 
-            // Janela do próprio site (o player do episódio) vem para a frente.
-            // Janela de outro host abre em segundo plano: nunca toma a tela,
-            // que era o que um anúncio fazia.
+            // Só o próprio site (ou um site cadastrado em Ajustes → Sites)
+            // pode abrir aba. Qualquer outro endereço é tratado como anúncio
+            // e fechado na hora, sem aparecer.
             let host = url.host?.lowercased() ?? ""
             let currentHost = tab.currentURL.host?.lowercased() ?? ""
             let sameSite = !currentHost.isEmpty
                 && (host == currentHost || host.hasSuffix(".\(currentHost)"))
-            let knownSite = browserState.isAllowedHost(url)
-            browserState.openPopupTab(with: url, activate: sameSite || knownSite)
+            guard sameSite || browserState.isAllowedHost(url) else {
+                browserState.recordBlock()
+                return nil
+            }
+            browserState.openPopupTab(with: url)
             return nil
         }
 
